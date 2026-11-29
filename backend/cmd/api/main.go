@@ -59,10 +59,24 @@ func main() {
 	app.Use(func(c *fiber.Ctx) error {
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("Referrer-Policy", "same-origin")
+		c.Set("X-Frame-Options", "DENY")
+		c.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		c.Set("Permissions-Policy", "camera=(self), geolocation=(self), microphone=(self)")
+		if c.Protocol() == "https" {
+			c.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		return c.Next()
 	})
 	app.Get("/healthz", func(c *fiber.Ctx) error { return c.JSON(fiber.Map{"status": "ok", "service": "deride-api"}) })
 	go purgeExpiredTripMessages(db)
+	pruneAuthLoginAttempts(db)
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			pruneAuthLoginAttempts(db)
+		}
+	}()
 	v1 := app.Group("/api/v1")
 	registerAuthRoutes(v1, db)
 	go processExpiredMedia(db)
@@ -488,11 +502,12 @@ func authenticate(secret string, db *pgxpool.Pool) fiber.Handler {
 		}
 		if !ticketAuth {
 			sessionID, _ := claims["sid"].(string)
-			if sessionID != "" {
-				var active bool
-				if err := db.QueryRow(c.UserContext(), `SELECT EXISTS(SELECT 1 FROM auth_refresh_tokens WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now())`, sessionID, sub).Scan(&active); err != nil || !active {
-					return c.Status(401).JSON(errJSON("ERR_SESSION_REVOKED"))
-				}
+			if sessionID == "" {
+				return c.Status(401).JSON(errJSON("ERR_INVALID_TOKEN"))
+			}
+			var active bool
+			if err := db.QueryRow(c.UserContext(), `SELECT EXISTS(SELECT 1 FROM auth_refresh_tokens WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now())`, sessionID, sub).Scan(&active); err != nil || !active {
+				return c.Status(401).JSON(errJSON("ERR_SESSION_REVOKED"))
 			}
 		}
 		var activeRole string
