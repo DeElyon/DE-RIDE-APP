@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: deride-api
+    name: de-ride-app
     runtime: docker
     rootDir: .
     # The Dockerfile copies both backend/ and database/, so its context must be the repo root.

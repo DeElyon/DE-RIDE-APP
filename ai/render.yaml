@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: deride-ai
+    name: de-ride-app-ai
     runtime: docker
     rootDir: ai
     dockerfilePath: ./Dockerfile
