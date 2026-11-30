@@ -51,11 +51,22 @@ func main() {
 	defer store.Close()
 	hub := realtime.NewHub()
 	app := fiber.New(fiber.Config{AppName: "DE RIDE API", ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, BodyLimit: 6 * 1024 * 1024})
-	origins := strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS"))
-	if origins == "" {
-		origins = "http://localhost:3000"
+	origins := cleanOriginList(os.Getenv("ALLOWED_ORIGINS"))
+	if len(origins) == 0 {
+		origins = []string{"http://localhost:3000"}
 	}
-	app.Use(cors.New(cors.Config{AllowOrigins: origins, AllowMethods: "GET,POST,PATCH,PUT,DELETE,OPTIONS", AllowHeaders: "Origin,Content-Type,Accept,Authorization,Idempotency-Key", MaxAge: 600}))
+	originList := strings.Join(origins, ",")
+
+	// Shared fan-out: each instance publishes room events to Postgres, and every
+	// instance re-broadcasts received events to its own connected clients.
+	notifyChannel := realtimeNotifyChannel()
+	pubsubCtx, stopPubsub := context.WithCancel(context.Background())
+	defer stopPubsub()
+	go realtime.ServeListener(pubsubCtx, dsn, notifyChannel, func(envelope realtime.Envelope) {
+		hub.Broadcast(envelope.Room, envelope.Payload)
+	})
+
+	app.Use(cors.New(cors.Config{AllowOrigins: originList, AllowMethods: "GET,POST,PATCH,PUT,DELETE,OPTIONS", AllowHeaders: "Origin,Content-Type,Accept,Authorization,Idempotency-Key", MaxAge: 600}))
 	app.Use(func(c *fiber.Ctx) error {
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("Referrer-Policy", "same-origin")
@@ -75,6 +86,7 @@ func main() {
 		defer ticker.Stop()
 		for range ticker.C {
 			pruneAuthLoginAttempts(db)
+			_, _ = db.Exec(context.Background(), `DELETE FROM ws_tickets WHERE expires_at < now() - interval '1 hour'`)
 		}
 	}()
 	v1 := app.Group("/api/v1")
@@ -248,10 +260,15 @@ func main() {
 	})
 	secure.Post("/ws-ticket", func(c *fiber.Ctx) error {
 		me := c.Locals("identity").(identity)
-		ticket := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": me.UserID, "role": me.Role, "token_type": "websocket", "jti": uuid.NewString(), "exp": time.Now().Add(30 * time.Second).Unix()})
+		jti := uuid.NewString()
+		expiresAt := time.Now().Add(30 * time.Second)
+		ticket := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": me.UserID, "role": me.Role, "token_type": "websocket", "jti": jti, "exp": expiresAt.Unix()})
 		signed, err := ticket.SignedString([]byte(os.Getenv("JWT_ACCESS_SECRET")))
 		if err != nil {
 			return c.Status(500).JSON(errJSON("ERR_WS_TICKET_ISSUE"))
+		}
+		if _, err = db.Exec(c.UserContext(), `INSERT INTO ws_tickets(jti,user_id,role,expires_at) VALUES($1,$2,$3,$4)`, jti, me.UserID, me.Role, expiresAt); err != nil {
+			return c.Status(503).JSON(errJSON("ERR_WS_TICKET_ISSUE"))
 		}
 		return c.JSON(fiber.Map{"ticket": signed, "expires_in_seconds": 30})
 	})
@@ -295,8 +312,9 @@ func main() {
 					_ = client.Send(fiber.Map{"event": "error", "code": err.Error()})
 				} else {
 					update := fiber.Map{"event": "gps:telemetry", "trip_id": event.TripID, "lat": event.Latitude, "lng": event.Longitude, "speed": event.Speed, "source": strings.ToUpper(event.Source), "updated_at": time.Now().UTC()}
-					hub.Broadcast("trip:"+event.TripID, update)
-					hub.Broadcast("admin:live", update)
+					channel := realtimeNotifyChannel()
+					broadcastRealtime(db, channel, "trip:"+event.TripID, update)
+					broadcastRealtime(db, channel, "admin:live", update)
 				}
 			case "room:join":
 				var allowed bool
@@ -315,7 +333,12 @@ func main() {
 				var messageID string
 				err = db.QueryRow(ctx, `INSERT INTO messages(trip_id,sender_id,body,attachment_media_id) SELECT t.id,$2,$3,NULLIF($4,'')::uuid FROM trips t WHERE t.id=$1 AND (t.driver_id=$2 OR EXISTS(SELECT 1 FROM tickets k WHERE k.trip_id=t.id AND k.passenger_id=$2) OR EXISTS(SELECT 1 FROM trip_operator_assignments a WHERE a.trip_id=t.id AND a.user_id=$2) OR EXISTS(SELECT 1 FROM park_operator_assignments a WHERE a.park_id=t.park_id AND a.user_id=$2) OR ($5='ADMIN' AND EXISTS(SELECT 1 FROM escalations e WHERE e.trip_id=t.id AND e.status IN ('OPEN','IN_PROGRESS')))) AND ($4='' OR EXISTS(SELECT 1 FROM media_assets a WHERE a.id=NULLIF($4,'')::uuid AND a.user_id=$2 AND a.asset_category='CHAT_ATTACHMENT' AND a.upload_status='UPLOADED' AND a.deletion_status='ACTIVE')) AND NOT(t.status IN ('ARRIVED','CANCELLED') AND t.arrived_at IS NOT NULL AND now()>t.arrived_at+interval '6 minutes') RETURNING id`, event.TripID, me.UserID, event.Content, event.AttachmentID, me.Role).Scan(&messageID)
 				if err == nil {
-					hub.Broadcast("trip:"+event.TripID, fiber.Map{"event": "chat:message", "id": messageID, "trip_id": event.TripID, "sender_id": me.UserID, "content": event.Content, "attachment_media_id": event.AttachmentID, "created_at": time.Now().UTC()})
+					// Publish an ID-only event: chat bodies are already durable, and
+					// pg_notify has an 8 KB payload limit for non-ASCII messages.
+					broadcastRealtime(db, realtimeNotifyChannel(), "trip:"+event.TripID, fiber.Map{
+						"event": "chat:message", "id": messageID, "trip_id": event.TripID,
+						"sender_id": me.UserID, "created_at": time.Now().UTC(),
+					})
 				} else {
 					err = client.Send(fiber.Map{"event": "error", "code": "ERR_CHAT_UNAVAILABLE"})
 				}
@@ -332,9 +355,10 @@ func main() {
 				}
 				err = db.QueryRow(ctx, `INSERT INTO escalations(reporter_id,trip_id,issue,status,gps_snapshot,preserved_chat_log) SELECT $2,t.id,$3,'OPEN',CASE WHEN $4::double precision=0 AND $5::double precision=0 THEN NULL ELSE ST_SetSRID(ST_MakePoint($5,$4),4326)::geography END,COALESCE((SELECT jsonb_agg(jsonb_build_object('sender_id',m.sender_id,'body',m.body,'created_at',m.created_at) ORDER BY m.created_at) FROM (SELECT sender_id,body,created_at FROM messages WHERE trip_id=t.id ORDER BY created_at DESC LIMIT 20) m),'[]'::jsonb) FROM trips t WHERE t.id=$1 AND (t.driver_id=$2 OR EXISTS(SELECT 1 FROM tickets k WHERE k.trip_id=t.id AND k.passenger_id=$2)) RETURNING id`, event.TripID, me.UserID, issue, event.Latitude, event.Longitude).Scan(&escalationID)
 				if err == nil {
-					alert := fiber.Map{"event": "escalation:urgent_alert", "escalation_id": escalationID, "trip_id": event.TripID, "reporter_id": me.UserID, "issue": issue}
-					hub.Broadcast("admin:sos", alert)
-					hub.Broadcast("trip:"+event.TripID, alert)
+					alert := fiber.Map{"event": "escalation:urgent_alert", "escalation_id": escalationID, "trip_id": event.TripID, "reporter_id": me.UserID, "issue": truncateForNotify(issue, 240)}
+					channel := realtimeNotifyChannel()
+					broadcastRealtime(db, channel, "admin:sos", alert)
+					broadcastRealtime(db, channel, "trip:"+event.TripID, alert)
 					_, _ = db.Exec(ctx, `INSERT INTO app_notifications(user_id,category,title,body,action_url,payload) SELECT id,'SAFETY','Urgent trip report',$1,'/admin/escalations',jsonb_build_object('escalation_id',$2,'trip_id',$3) FROM users WHERE active_role='ADMIN'`, issue, escalationID, event.TripID)
 					go notifyAdminsOfEscalation(db, issue)
 				} else {
@@ -348,7 +372,7 @@ func main() {
 				return
 			}
 		}
-	}, websocket.Config{Origins: strings.Split(origins, ",")}))
+	}, websocket.Config{Origins: origins}))
 	secure.Post("/users/switch-rider-mode", func(c *fiber.Ctx) error {
 		me := c.Locals("identity").(identity)
 		var in struct {
@@ -497,6 +521,17 @@ func authenticate(secret string, db *pgxpool.Pool) fiber.Handler {
 		if ticketAuth && tokenType != "websocket" || !ticketAuth && tokenType == "websocket" {
 			return c.Status(401).JSON(errJSON("ERR_INVALID_TOKEN"))
 		}
+		if ticketAuth {
+			jti, _ := claims["jti"].(string)
+			if jti == "" {
+				return c.Status(401).JSON(errJSON("ERR_INVALID_TOKEN"))
+			}
+			var consumed bool
+			err := db.QueryRow(c.UserContext(), `UPDATE ws_tickets SET used_at=now() WHERE jti=$1 AND user_id=$2 AND role=$3 AND used_at IS NULL AND expires_at>now() RETURNING true`, jti, sub, role).Scan(&consumed)
+			if err != nil || !consumed {
+				return c.Status(401).JSON(errJSON("ERR_WS_TICKET_INVALID"))
+			}
+		}
 		if sub == "" || role == "" {
 			return c.Status(401).JSON(errJSON("ERR_INVALID_TOKEN"))
 		}
@@ -552,6 +587,47 @@ func authenticate(secret string, db *pgxpool.Pool) fiber.Handler {
 }
 func errJSON(code string) fiber.Map {
 	return fiber.Map{"error": code, "message": strings.ReplaceAll(strings.ToLower(code), "_", " ")}
+}
+
+const defaultRealtimeChannel = "deride_realtime"
+
+func realtimeNotifyChannel() string {
+	if channel := strings.TrimSpace(os.Getenv("REALTIME_NOTIFY_CHANNEL")); channel != "" {
+		return channel
+	}
+	return defaultRealtimeChannel
+}
+
+// cleanOriginList avoids passing whitespace-padded origins to Fiber or the
+// WebSocket origin checker, which would silently reject valid browsers.
+func cleanOriginList(raw string) []string {
+	parts := strings.Split(raw, ",")
+	cleaned := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if origin := strings.TrimSpace(part); origin != "" {
+			cleaned = append(cleaned, origin)
+		}
+	}
+	return cleaned
+}
+
+func truncateForNotify(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit-1]) + "…"
+}
+
+// broadcastRealtime publishes a transient room event to every API instance.
+// Chat and trip state are already durable in Postgres, so a publish failure is
+// logged rather than failing the write that produced the event.
+func broadcastRealtime(db *pgxpool.Pool, channel, room string, payload any) {
+	ctx, done := context.WithTimeout(context.Background(), 2*time.Second)
+	defer done()
+	if err := realtime.Publish(ctx, db, channel, room, payload); err != nil {
+		log.Printf("realtime: broadcast to %s failed: %v", room, err)
+	}
 }
 func envInt32(k string, fallback int32) int32 {
 	var n int32

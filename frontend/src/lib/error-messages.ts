@@ -1,28 +1,74 @@
 const messages: Record<string, string> = {
+  // Connection and backend health
   ERR_DATABASE_UNAVAILABLE: 'We can’t reach DE RIDE right now. Please try again shortly.',
+  ERR_DATABASE_QUERY: 'DE RIDE could not complete that request. Please try again.',
+  ERR_RATE_LIMITED: 'Too many attempts in a short time. Please wait a moment and try again.',
+  ERR_NOT_FOUND: 'We couldn’t find what you were looking for.',
+  ERR_UNAUTHORIZED: 'Your session has ended. Sign in again to continue.',
+  ERR_FORBIDDEN: 'Your account doesn’t have access to this action.',
+  ERR_ROLE_FORBIDDEN: 'Your current role can’t use this action. Switch workspace or contact support.',
+  ERR_INVALID_REQUEST: 'Some details are missing or invalid. Review the form and try again.',
+  ERR_INVALID_REGISTRATION: 'Please review your details and make sure each field is valid.',
+
+  // Authentication
+  ERR_AUTH_INVALID_CREDENTIALS: 'That email and password combination didn’t match. Check them and try again.',
+  ERR_INVALID_CREDENTIALS: 'That email and password combination didn’t match. Check them and try again.',
+  ERR_OTP_INVALID_OR_EXPIRED: 'That verification code has expired or is incorrect. Request a new code and try again.',
+  ERR_OTP_REQUEST_RATE_LIMITED: 'Too many verification codes were requested. Please wait before trying again.',
+  ERR_LOGIN_RATE_LIMITED: 'Too many sign-in attempts. Please wait a moment and try again.',
+  ERR_EMAIL_ALREADY_REGISTERED: 'An account already uses this email. Sign in or use a different email address.',
+  ERR_EMAIL_VERIFICATION_REQUIRED: 'Verify your email address before continuing with this action.',
+  ERR_IDEMPOTENCY_KEY_REQUIRED: 'This request needs a fresh checkout attempt. Please try again.',
+  ERR_USER_NOT_FOUND: 'We couldn’t find that account. Check the details and try again.',
+
+  // Payments, wallet and refunds
   ERR_PAYMENT_SERVICE_NOT_CONFIGURED: 'Payments are temporarily unavailable. Your account has not been charged.',
   ERR_PAYSTACK_INITIALIZE_FAILED: 'We couldn’t start checkout. Please try again or choose wallet payment.',
   ERR_PAYMENT_NOT_SETTLED: 'Your payment is still being confirmed. If you were charged, check your transactions in a moment.',
   ERR_PAYMENT_NOT_FOUND: 'We couldn’t find that payment. Check the reference and try again.',
   ERR_WALLET_BALANCE_INSUFFICIENT: 'Your wallet balance is too low for this purchase. Add funds or choose another payment method.',
+  ERR_REFUND_WINDOW_INVALID: 'This refund is not available yet. Check the trip time and try again at the correct stage.',
+
+  // Seats, trips and cooldowns
+  ERR_SEAT_ALREADY_LOCKED: 'That seat was just taken. Choose another seat and try again.',
+  ERR_SEAT_UNAVAILABLE: 'That seat cannot be sold right now. Choose another seat.',
+  ERR_CAPACITY_COOLDOWN_ACTIVE: 'This trip was updated recently. Wait for the countdown to finish before editing again.',
+  ERR_TRIP_NOT_FOUND_OR_FORBIDDEN: 'We couldn’t find that trip, or you don’t have access to it.',
+  ERR_TRIP_UNAVAILABLE: 'This trip is no longer available for that action.',
+  ERR_CHAT_WINDOW_EXPIRED: 'This chat has expired after arrival. New messages can no longer be sent.',
+  ERR_CHAT_UNAVAILABLE: 'Chat is not available for this trip right now.',
+  ERR_INVALID_MESSAGE: 'Enter a message or attach an image before sending.',
+  ERR_INVALID_ESCALATION: 'Add a category and a short description before reporting an issue.',
+  ERR_ESCALATION_UNAVAILABLE: 'We couldn’t open an urgent report just now. Please try again or contact support.',
+  ERR_TRIP_ACCESS_DENIED: 'You do not have access to this trip chat.',
+
+  // Roles, riders and KYC
+  ERR_ROLE_PLAN_RESTRICTED: 'That plan is only available to passengers. Choose a plan for your role instead.',
+  ERR_ROLE_PLAN_NOT_FOUND: 'We couldn’t find that subscription plan.',
+  ERR_DISPATCH_KYC_INCOMPLETE: 'Complete your courier box and dispatch permit verification before switching to Dispatch Rider mode.',
+  ERR_DISPATCH_KYC_DOCUMENTS_REQUIRED: 'Upload the courier box photo and state dispatch permit to continue.',
+  ERR_RIDER_MODE_NOT_APPROVED: 'That rider mode is not approved on your account yet.',
+  ERR_ACTIVE_ORDER_MODE_LOCK: 'Finish your active ride or delivery before switching modes.',
+  ERR_INVALID_MODE: 'Choose a valid rider mode and try again.',
+  ERR_KYC_REQUIRED: 'Complete verification to use this feature.',
+  ERR_KYC_REVIEW_PENDING: 'Your verification is still under review. We’ll notify you when it is approved.',
+  ERR_GPS_OPT_IN_REQUIRED: 'Turn on location sharing in Settings before broadcasting GPS.',
+
+  // Amebo and VTU
+  ERR_AMEBO_INSUFFICIENT_TOKENS: 'You’re out of chat tokens for now. Check the token packs to keep chatting.',
   ERR_AMEBO_PROVIDER_UNAVAILABLE: 'Amebo is taking a short break. Your message token has been returned; please try again shortly.',
   ERR_AMEBO_PROVIDER_FAILED: 'Amebo couldn’t finish that reply. Please try again.',
-  ERR_AMEBO_INSUFFICIENT_TOKENS: 'You’re out of chat tokens for now. Check the token packs to keep chatting.',
-  ERR_AUTH_INVALID_CREDENTIALS: 'That email and password combination didn’t match. Check them and try again.',
-  ERR_INVALID_CREDENTIALS: 'That email and password combination didn’t match. Check them and try again.',
-  ERR_OTP_INVALID_OR_EXPIRED: 'That verification code has expired or is incorrect. Request a new code and try again.',
-  ERR_EMAIL_ALREADY_REGISTERED: 'An account already uses this email. Sign in or use a different email address.',
-  ERR_IDEMPOTENCY_KEY_REQUIRED: 'This request needs a fresh checkout attempt. Please try again.',
-  ERR_INVALID_REQUEST: 'Some details are missing or invalid. Review the form and try again.',
-  ERR_INVALID_REGISTRATION: 'Please review your details and make sure each field is valid.',
-  ERR_EMAIL_VERIFICATION_REQUIRED: 'Verify your email address before continuing with this action.',
-  ERR_UNAUTHORIZED: 'Your session has ended. Sign in again to continue.',
-  ERR_FORBIDDEN: 'Your account doesn’t have access to this action.',
-  ERR_NOT_FOUND: 'We couldn’t find what you were looking for.',
-  ERR_RATE_LIMITED: 'Too many attempts in a short time. Please wait a moment and try again.',
+  ERR_VTU_VENDOR_REJECTED: 'The data network rejected that purchase. Your wallet was refunded.',
+  ERR_VTU_UNAVAILABLE: 'Data purchases are temporarily unavailable. Please try again shortly.',
+
+  // Uploads and media
+  ERR_MEDIA_UPLOAD_FAILED: 'That file could not be uploaded. Check the file type and try again.',
+  ERR_MEDIA_NOT_FOUND: 'We couldn’t open that attachment.',
+  ERR_INVALID_MEDIA_TYPE: 'Use a JPG, PNG, WEBP or PDF file under 5MB.',
 };
 
-export function friendlyError(codeOrMessage: unknown, fallback = 'Something went wrong. Please try again.') {
+/** Map backend error codes to plain-language, user-safe copy. */
+export function friendlyError(codeOrMessage: unknown, fallback = 'Something went wrong. Please try again.'): string {
   if (typeof codeOrMessage !== 'string' || !codeOrMessage.trim()) return fallback;
   const code = codeOrMessage.trim();
   if (messages[code]) return messages[code];
