@@ -1,3 +1,9 @@
+-- A leading empty statement makes this file safe when an operator pastes it
+-- directly after another migration whose final semicolon was lost in transit.
+-- PostgreSQL treats the bare semicolon as an empty statement; it has no effect
+-- when the file is run normally.
+;
+
 -- Nigerian bank directory, sourced from Paystack's live NGN bank list and
 -- kept in Neon so the app never depends on a third-party call for its dropdown.
 -- The API reads this table on every request and refreshes it from Paystack on a
