@@ -80,7 +80,7 @@ export function AppDashboard({ requiredRole }: { requiredRole?: string }) {
     (async () => {
       try {
         const response = await apiRequest('/me');
-        if (response.status === 401) { router.replace(`/login?next=${encodeURIComponent(path)}`); return; }
+        if (response.status === 401) { router.replace(`/auth/login?next=${encodeURIComponent(path)}`); return; }
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || 'We could not load your account.');
         if (!alive) return;

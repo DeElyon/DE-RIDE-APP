@@ -873,3 +873,12 @@ html[data-theme="light"] .withdraw-destination b{color:#0f4d4f}
   .wallet-locked-banner .button-primary,.wallet-pin-banner .button-primary{width:100%;justify-content:center}
   .wallet-security-grid{grid-template-columns:1fr}
 }
+
+/* Session gate shown while a protected route validates its access token. */
+.route-guard{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:28px;background:radial-gradient(ellipse at 50% 32%,#1a7d8230,transparent 48%),#111a1e;color:#e9f3f4;text-align:center}
+.route-guard__brand{width:48px;height:48px;display:grid;place-items:center;border:1px solid #2f6f73;border-radius:15px 15px 15px 5px;background:#1a7d8224;color:#9fe8e2;font-size:14px;font-weight:900;letter-spacing:-.04em}
+.route-guard__spinner{width:22px;height:22px;border:2px solid #31464c;border-top-color:#5ac4bf;border-radius:50%;animation:account-spin .8s linear infinite}
+.route-guard b{font-size:13px;letter-spacing:-.01em}
+.route-guard small{color:#8fa4ab;font-size:10px}
+html[data-theme="light"] .route-guard{background:radial-gradient(ellipse at 50% 32%,#1a7d821c,transparent 50%),#f4f8f7;color:#15262a}
+html[data-theme="light"] .route-guard small{color:#63777d}

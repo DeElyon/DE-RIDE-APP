@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { ArrowLeft, Bell, Menu, X } from 'lucide-react';
 import { AccountProfile, apiRequest, signOut } from '@/lib/api-client';
 import { RiderModeSwitcher } from '@/components/rider-mode-switcher';
@@ -26,6 +26,7 @@ type WorkspaceShellProps = {
 /** Shared production shell: 56px header, 64px bottom navigation, safe-area aware. */
 export function WorkspaceShell({ children, title, subtitle, role, backHref, actions, footer, wide = false }: WorkspaceShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const { t } = useLanguage();
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -98,7 +99,7 @@ export function WorkspaceShell({ children, title, subtitle, role, backHref, acti
                 <Link key={href} href={href} className={pathname === href ? 'active' : ''}><Icon size={18} />{t(label)}</Link>
               ))}
             </nav>
-            <button type="button" className="drawer-signout" onClick={() => { void signOut(); }}><ArrowLeft size={18} />{t('Sign out')}</button>
+            <button type="button" className="drawer-signout" onClick={() => { void signOut().then(() => router.replace('/')); }}><ArrowLeft size={18} />{t('Sign out')}</button>
           </aside>
         </div>
       )}

@@ -1,9 +1,9 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Bot, CircleHelp, LifeBuoy, MessageCircle, Send, X } from 'lucide-react';
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, checkAIConnection } from '@/lib/api-client';
 import { friendlyError } from '@/lib/error-messages';
 import { useLanguage } from '@/components/language-provider';
 
@@ -14,6 +14,14 @@ export function AmeboSupportWidget() {
   const [reply, setReply] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [aiOnline, setAIOnline] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void checkAIConnection().then((result) => { if (alive) setAIOnline(result.online); });
+    return () => { alive = false; };
+  }, [open]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -32,7 +40,7 @@ export function AmeboSupportWidget() {
 
   return <div className="assistant-widget">
     {open && <section className="assistant-panel" aria-label="Amebo and support">
-      <header className="assistant-panel-head"><span className="assistant-avatar"><Bot size={18}/></span><div><b>Amebo</b><small>DE RIDE travel companion</small></div><button type="button" onClick={() => setOpen(false)} aria-label="Close assistant"><X size={17}/></button></header>
+      <header className="assistant-panel-head"><span className="assistant-avatar"><Bot size={18}/></span><div><b>Amebo</b><small>{aiOnline === null ? 'Checking AI service…' : aiOnline ? 'AI service online · DE RIDE travel companion' : 'AI service unavailable · support still works'}</small></div><button type="button" onClick={() => setOpen(false)} aria-label="Close assistant"><X size={17}/></button></header>
       <div className="assistant-panel-body"><p className="assistant-greeting">Hi, I’m Amebo. Need a travel tip or help finding the right place?</p>
         {reply && <p className="assistant-reply" aria-live="polite">{reply}</p>}
         {error && <p className="assistant-error" role="alert">{error}</p>}

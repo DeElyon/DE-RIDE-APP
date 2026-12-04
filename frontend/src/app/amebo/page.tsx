@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Bot, RefreshCw, Send, Sparkles, Volume2, Wallet } from 'lucide-react';
-import { AccountProfile, apiGet, apiPost } from '@/lib/api-client';
+import { AccountProfile, AIConnection, apiGet, apiPost, checkAIConnection } from '@/lib/api-client';
 import { useLanguage } from '@/components/language-provider';
 import type { Language } from '@/lib/translations';
 import { speakText } from '@/components/language-controls';
@@ -31,6 +31,13 @@ export default function AmeboPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'WALLET' | 'PAYSTACK'>('WALLET');
+  const [ai, setAI] = useState<AIConnection | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void checkAIConnection().then((result) => { if (alive) setAI(result); });
+    return () => { alive = false; };
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -91,6 +98,13 @@ export default function AmeboPage() {
         <article className="stat-card"><span>Purchased rollover</span><strong>{profile?.amebo_purchased_tokens ?? 0}</strong><small>Used after daily free tokens</small></article>
         <article className="stat-card"><span>Active plan</span><strong style={{ fontSize: 14 }}>{subscription?.name ?? 'Free'}</strong><small>{subscription?.status ?? 'No paid plan'}</small></article>
         <article className="stat-card"><span>Voice mode</span><strong style={{ fontSize: 14, color: '#f5c46c' }}>Not enabled</strong><small>Amebo accepts text in this backend</small></article>
+        <article className="stat-card">
+          <span>AI service</span>
+          <strong style={{ fontSize: 14, color: ai === null ? undefined : ai.online ? '#69d3a9' : '#ff9f96' }}>
+            {ai === null ? 'Checking…' : ai.online ? 'Online' : 'Unavailable'}
+          </strong>
+          <small>{ai === null ? 'Connecting to the Amebo service' : ai.online ? (ai.providerConfigured === false ? 'Service reachable · model key missing' : 'Live Amebo provider connected') : 'Replies may be temporarily unavailable'}</small>
+        </article>
       </div>
 
       <div className="split-view" style={{ marginTop: 16 }}>

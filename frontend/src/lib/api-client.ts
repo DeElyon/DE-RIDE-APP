@@ -1,6 +1,7 @@
 import { friendlyError } from '@/lib/error-messages';
+import { AI_BASE, API_BASE, WS_BASE, aiHealthURL } from '@/lib/service-urls';
 
-export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8080/api/v1').replace(/\/$/, '');
+export { AI_BASE, API_BASE, WS_BASE };
 const DEFAULT_TIMEOUT_MS = 15_000;
 let refreshInFlight: Promise<string | null> | null = null;
 
@@ -26,6 +27,15 @@ export function getAccessToken(): string | null {
   return storage()?.getItem('deride_access_token') ?? null;
 }
 
+export function getRefreshToken(): string | null {
+  return storage()?.getItem('deride_refresh_token') ?? null;
+}
+
+/** True when the tab still holds a usable access or refresh token. */
+export function hasSession(): boolean {
+  return Boolean(getAccessToken() || getRefreshToken());
+}
+
 export function saveSession(tokens: { access_token: string; refresh_token: string }): void {
   const store = storage();
   if (!store) return;
@@ -33,10 +43,10 @@ export function saveSession(tokens: { access_token: string; refresh_token: strin
   store.setItem('deride_refresh_token', tokens.refresh_token);
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit = {}): Promise<Response> {
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
   if (init.signal) return fetch(url, init);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
@@ -237,13 +247,49 @@ export async function checkConnection(): Promise<boolean> {
   }
 }
 
+export type AIConnection = { online: boolean; providerConfigured: boolean | null };
+
+/**
+ * Probe the configured AI service. The browser tries the public `/healthz`
+ * endpoint first; if the deployment blocks cross-origin health checks we fall
+ * back to the same-origin Next.js proxy so the UI still reports real state.
+ */
+export async function checkAIConnection(): Promise<AIConnection> {
+  const direct = aiHealthURL();
+  if (direct) {
+    try {
+      const response = await fetchWithTimeout(direct, { cache: 'no-store' }, 6_000);
+      if (response.ok) {
+        const payload = await response.json().catch(() => null) as { provider_configured?: unknown } | null;
+        return {
+          online: true,
+          providerConfigured: typeof payload?.provider_configured === 'boolean' ? payload.provider_configured : null,
+        };
+      }
+    } catch {
+      // Cross-origin AI services may not expose CORS; the proxy below still
+      // verifies the same upstream from the Next.js server.
+    }
+  }
+  try {
+    const response = await fetchWithTimeout('/api/ai/health', { cache: 'no-store' }, 8_000);
+    if (!response.ok) return { online: false, providerConfigured: null };
+    const payload = await response.json() as { online?: unknown; provider_configured?: unknown };
+    return {
+      online: payload.online === true,
+      providerConfigured: typeof payload.provider_configured === 'boolean' ? payload.provider_configured : null,
+    };
+  } catch {
+    return { online: false, providerConfigured: null };
+  }
+}
+
 // Browsers cannot attach an Authorization header to a WebSocket handshake. Get
 // a short-lived ticket over the authenticated API, then use it for the upgrade.
 export async function openAuthenticatedWebSocket(): Promise<WebSocket> {
   if (typeof window === 'undefined') throw new Error('WebSockets are only available in the browser');
   const { ticket } = await apiPost<{ ticket: string }>('/ws-ticket');
-  const endpoint = process.env.NEXT_PUBLIC_WS_URL || `${API_BASE.replace(/^http/, 'ws')}/ws`;
-  const url = new URL(endpoint);
+  const url = new URL(WS_BASE);
   url.searchParams.set('ticket', ticket);
   return new WebSocket(url);
 }

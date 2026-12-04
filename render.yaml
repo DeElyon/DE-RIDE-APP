@@ -57,3 +57,5 @@ services:
         sync: false
       - key: INTERNAL_AI_SHARED_SECRET
         sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false

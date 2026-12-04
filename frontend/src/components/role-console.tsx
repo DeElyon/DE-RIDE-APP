@@ -139,7 +139,7 @@ export function RoleConsole({ requiredRole, variant }: { requiredRole?: string; 
       setError('');
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
-        router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+        router.replace(`/auth/login?next=${encodeURIComponent(pathname)}`);
         return;
       }
       setError(error instanceof Error ? error.message : 'We could not load your workspace.');
