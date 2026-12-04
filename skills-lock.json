@@ -1,0 +1,40 @@
+{
+  "skills": {
+    "frontend-design": {
+      "commit": "6e83444ffacecd38b93d1be8381967de84a427f6",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "frontend-security": {
+      "commit": "85710096f476abb8910033f53667f153fa8062ff",
+      "computedHash": "aaa76553e083dd05a9919136bc4bd8bb8de65756e7ca14b690584ad44ff59d1c",
+      "skillPath": "frontend-security/SKILL.md",
+      "source": "schalkneethling/webdev-agent-skills",
+      "sourceType": "github"
+    },
+    "frontend-to-backend-requirements": {
+      "commit": "3027f20f3181758385a1bb8c022d4041dfb4de84",
+      "computedHash": "00189ddb2d70ad68145a048de946b49562cbcd67942ced1c53d2db8d69564c23",
+      "skillPath": "skills/frontend-to-backend-requirements/SKILL.md",
+      "source": "softaworks/agent-toolkit",
+      "sourceType": "github"
+    },
+    "gstack": {
+      "commit": "2ea5d6d838a5084cc9188be6b123fbcd2cdea56f",
+      "computedHash": "61f5b9e82bbbd76ac339d01090e3efae96940085be4795030534bb236a761d3d",
+      "skillPath": "SKILL.md",
+      "source": "garrytan/gstack",
+      "sourceType": "github"
+    },
+    "web-design-guidelines": {
+      "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+      "computedHash": "5994e4cfd86144903d2ba750f862b9e36af15e3297aac983679e347b99f6cb71",
+      "skillPath": "skills/web-design-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
