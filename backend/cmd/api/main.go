@@ -194,6 +194,7 @@ func main() {
 	registerMediaRoutes(secure, db)
 	registerPaymentRoutes(v1, secure, db)
 	registerWithdrawalRoutes(secure, db)
+	startBankCatalogSync(db)
 	registerFinanceFlowRoutes(secure, db)
 	registerAccountRoutes(secure, db)
 	registerKYCRoutes(secure, db)

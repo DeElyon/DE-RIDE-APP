@@ -1,7 +1,14 @@
 import { apiGet } from '@/lib/api-client';
 import { ReceiptResponse, verifySignedReceipt } from '@/lib/receipt-verifier';
 
-export type Bank = { code: string; name: string };
+export type Bank = {
+  code: string;
+  name: string;
+  slug?: string;
+  type?: string;
+  active?: boolean;
+  supports_transfer?: boolean;
+};
 
 export type BankAccount = {
   id: string;

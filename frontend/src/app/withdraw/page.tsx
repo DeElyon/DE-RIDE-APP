@@ -77,7 +77,11 @@ export default function WithdrawPage() {
     () => accounts.find((account) => account.id === selectedId) ?? null,
     [accounts, selectedId],
   );
-  const selectedBankName = banks.find((bank) => bank.code === bankCode)?.name ?? resolved?.bank_name ?? bankCode;
+  const withdrawableBanks = useMemo(
+    () => banks.filter((bank) => bank.supports_transfer !== false),
+    [banks],
+  );
+  const selectedBankName = withdrawableBanks.find((bank) => bank.code === bankCode)?.name ?? resolved?.bank_name ?? bankCode;
   const pinSet = Boolean(security?.pin_set ?? profile?.wallet_pin_set);
   const walletLocked = Boolean(security?.is_wallet_locked ?? profile?.is_wallet_locked);
 
@@ -226,7 +230,7 @@ export default function WithdrawPage() {
             <form className="support-form" onSubmit={(event) => void saveAccount(event)}>
               <div className="field-row">
                 <label className="field"><span>Bank</span><select value={bankCode} onChange={(event) => { setBankCode(event.target.value); setResolved(null); }} required>
-                  {banks.map((bank) => <option key={`${bank.code}-${bank.name}`} value={bank.code}>{bank.name} ({bank.code})</option>)}
+                  {withdrawableBanks.map((bank) => <option key={`${bank.code}-${bank.name}`} value={bank.code}>{bank.name} ({bank.code})</option>)}
                 </select></label>
                 <label className="field"><span>Account number</span><input inputMode="numeric" pattern="[0-9]{10}" maxLength={10} placeholder="0123456789" value={accountNumber} onChange={(event) => { setAccountNumber(event.target.value.replace(/\D/g, '').slice(0, 10)); setResolved(null); }} required /></label>
               </div>

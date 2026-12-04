@@ -168,8 +168,21 @@ func walletPINError(c *fiber.Ctx, check walletPINCheck) error {
 }
 
 type paystackBank struct {
-	Name string `json:"name"`
-	Code string `json:"code"`
+	ID                      int64      `json:"id"`
+	Name                    string     `json:"name"`
+	Slug                    string     `json:"slug"`
+	Code                    string     `json:"code"`
+	Longcode                string     `json:"longcode"`
+	Type                    string     `json:"type"`
+	Currency                string     `json:"currency"`
+	Country                 string     `json:"country"`
+	Active                  bool       `json:"active"`
+	SupportsTransfer        bool       `json:"supports_transfer"`
+	AvailableForDirectDebit bool       `json:"available_for_direct_debit"`
+	PayWithBank             bool       `json:"pay_with_bank"`
+	IsDeleted               bool       `json:"is_deleted"`
+	ProviderCreatedAt       *time.Time `json:"createdAt"`
+	ProviderUpdatedAt       *time.Time `json:"updatedAt"`
 }
 
 type paystackBankListResponse struct {
@@ -322,6 +335,8 @@ func paystackRequest(ctx context.Context, method, path string, body, out any, id
 	return json.Unmarshal(envelope.Data, out)
 }
 
+const paystackBankPageSize = 500
+
 func paystackBanks(ctx context.Context) ([]paystackBank, error) {
 	paystackBankCache.mu.Lock()
 	if len(paystackBankCache.banks) > 0 && time.Now().Before(paystackBankCache.expires) {
@@ -331,23 +346,31 @@ func paystackBanks(ctx context.Context) ([]paystackBank, error) {
 	}
 	paystackBankCache.mu.Unlock()
 
-	var response paystackBankListResponse
-	if err := paystackRequest(ctx, http.MethodGet, "/bank?currency=NGN", nil, &response, ""); err != nil {
-		paystackBankCache.mu.Lock()
-		stale := append([]paystackBank(nil), paystackBankCache.banks...)
-		paystackBankCache.mu.Unlock()
-		if len(stale) > 0 {
-			return stale, nil // stay usable if Paystack is briefly unavailable
+	var all []paystackBank
+	for page := 1; page <= 10; page++ {
+		var response paystackBankListResponse
+		path := fmt.Sprintf("/bank?currency=NGN&perPage=%d&page=%d", paystackBankPageSize, page)
+		if err := paystackRequest(ctx, http.MethodGet, path, nil, &response, ""); err != nil {
+			paystackBankCache.mu.Lock()
+			stale := append([]paystackBank(nil), paystackBankCache.banks...)
+			paystackBankCache.mu.Unlock()
+			if len(stale) > 0 {
+				return stale, nil // stay usable if Paystack is briefly unavailable
+			}
+			return nil, err
 		}
-		return nil, err
+		all = append(all, response.Data...)
+		if len(response.Data) < paystackBankPageSize {
+			break
+		}
 	}
-	if len(response.Data) == 0 {
+	if len(all) == 0 {
 		return nil, fmt.Errorf("paystack returned no NGN banks")
 	}
 	paystackBankCache.mu.Lock()
-	paystackBankCache.banks = append([]paystackBank(nil), response.Data...)
+	paystackBankCache.banks = append([]paystackBank(nil), all...)
 	paystackBankCache.expires = time.Now().Add(6 * time.Hour)
-	banks := append([]paystackBank(nil), response.Data...)
+	banks := append([]paystackBank(nil), all...)
 	paystackBankCache.mu.Unlock()
 	return banks, nil
 }
@@ -458,14 +481,18 @@ func requirePaystack() bool {
 
 func registerWithdrawalRoutes(secure fiber.Router, db *pgxpool.Pool) {
 	secure.Get("/banks", func(c *fiber.Ctx) error {
-		if !requirePaystack() {
-			return c.Status(503).JSON(errJSON("ERR_PAYMENT_SERVICE_NOT_CONFIGURED"))
+		banks, synced, err := ensureBankCatalog(c.UserContext(), db)
+		if err != nil || len(banks) == 0 {
+			return c.Status(503).JSON(errJSON("ERR_BANK_LIST_UNAVAILABLE"))
 		}
-		banks, err := paystackBanks(c.UserContext())
-		if err != nil {
-			return c.Status(502).JSON(errJSON("ERR_BANK_LIST_UNAVAILABLE"))
+		var syncedAt any
+		if !synced.IsZero() {
+			syncedAt = synced.UTC().Format(time.RFC3339)
 		}
-		return c.JSON(fiber.Map{"banks": banks})
+		return c.JSON(fiber.Map{
+			"banks": banks, "count": len(banks),
+			"source": "neon", "synced_at": syncedAt,
+		})
 	})
 
 	secure.Post("/wallet/bank-accounts/resolve", func(c *fiber.Ctx) error {
