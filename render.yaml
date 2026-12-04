@@ -35,6 +35,8 @@ services:
         sync: false
       - key: PAYSTACK_WEBHOOK_SECRETS
         sync: false
+      - key: PAYSTACK_API_BASE_URL
+        sync: false
       - key: QR_PRIVATE_KEY_PEM
         sync: false
       - key: QR_PUBLIC_KEY_PEM

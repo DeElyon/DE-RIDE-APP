@@ -114,6 +114,13 @@ func main() {
 		}
 	}()
 	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			processApprovedWithdrawals(db)
+		}
+	}()
+	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
@@ -186,6 +193,7 @@ func main() {
 	secure := v1.Group("", authenticate(os.Getenv("JWT_ACCESS_SECRET"), db))
 	registerMediaRoutes(secure, db)
 	registerPaymentRoutes(v1, secure, db)
+	registerWithdrawalRoutes(secure, db)
 	registerFinanceFlowRoutes(secure, db)
 	registerAccountRoutes(secure, db)
 	registerKYCRoutes(secure, db)

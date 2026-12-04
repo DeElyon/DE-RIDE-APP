@@ -107,6 +107,7 @@ export function RoleConsole({ requiredRole, variant }: { requiredRole?: string; 
   const [reloadKey, setReloadKey] = useState(0);
 
   const load = useCallback(async () => {
+    void reloadKey; // Re-run when the user requests a refresh.
     setLoading(true);
     try {
       const me = await apiGet<AccountProfile>('/me');

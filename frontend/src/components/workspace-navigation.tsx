@@ -15,7 +15,7 @@ const roleNames: Record<string, string> = { PASSENGER: 'Passenger', DRIVER: 'Dri
 // WorkspaceShell owns navigation on its pages. The global rail is only a
 // temporary bridge for legacy layouts that have not migrated yet.
 const dashboardShellPaths: string[] = [];
-const navPaths = ['/tickets', '/mobility', '/wallet', '/transactions', '/notifications', '/subscriptions', '/settings', '/driver/scan', '/payment/callback'];
+const navPaths = ['/tickets', '/tickets/offline', '/mobility', '/wallet', '/withdraw', '/withdrawals', '/transactions', '/notifications', '/subscriptions', '/settings', '/driver/scan', '/payment/callback'];
 
 export function WorkspaceNavigation() {
   const pathname = usePathname();

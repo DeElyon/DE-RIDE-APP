@@ -11,7 +11,7 @@ import { WorkspaceShell } from '@/components/workspace-shell';
 type Tx = { id: string; category: string; amount_ngn: number; created_at: string; receipt_id?: string | null; payment_intent_id?: string | null };
 type Envelope = { claims: string; signature: string; key_id?: string };
 
-const TABS = ['ALL', 'WALLET_FUNDING', 'TICKET_PURCHASE', 'RIDER_ORDER', 'REFUND', 'SUBSCRIPTION', 'VTU_DATA', 'AMEBO_TOKENS'];
+const TABS = ['ALL', 'WALLET_FUNDING', 'WITHDRAWAL', 'WITHDRAWAL_REVERSAL', 'TICKET_PURCHASE', 'RIDER_ORDER', 'REFUND', 'SUBSCRIPTION', 'VTU_DATA', 'AMEBO_TOKENS'];
 const money = (value: number) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(value);
 
 export default function TransactionsPage() {

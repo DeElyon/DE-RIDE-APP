@@ -10,6 +10,7 @@ import { WorkspaceShell } from '@/components/workspace-shell';
 type Job = {
   id: string; type: 'RIDE' | 'PARCEL'; pickup_address: string; dropoff_address: string;
   description: string; fare_ngn: number; total_paid_ngn: number; status: string; created_at: string;
+  assigned_user_id?: string | null;
 };
 type Mode = 'PASSENGER' | 'BIKER' | 'DISPATCH_RIDER';
 
@@ -80,18 +81,25 @@ export function RiderWorkspace({ mode }: { mode: Mode }) {
     } finally { setBusy(''); }
   }
 
-  async function transition(job: Job, action: 'accept' | 'start' | 'complete') {
+  async function transition(job: Job, action: 'accept' | 'start' | 'complete' | 'cancel') {
     setBusy(job.id); setError(''); setNotice('');
     try {
-      const approved = action === 'complete' ? await confirmAction({
-        title: 'Complete this job?',
-        message: job.type === 'PARCEL' ? 'Confirm the receiver code before completing this delivery.' : 'The order will be marked completed and the rider payout recorded.',
-        confirmLabel: 'Complete job',
+      const approved = action === 'complete' || action === 'cancel' ? await confirmAction({
+        title: action === 'cancel' && mode === 'PASSENGER' ? 'Cancel this order?' : action === 'cancel' ? 'Release this job?' : 'Complete this job?',
+        message: action === 'cancel' && mode === 'PASSENGER'
+          ? `The full ${money(job.total_paid_ngn)} will be returned to your DE RIDE wallet and a signed refund receipt will be recorded.`
+          : action === 'cancel' ? 'The order will return to the open queue for another rider. No passenger payment changes.'
+            : job.type === 'PARCEL' ? 'Confirm the receiver code before completing this delivery.' : 'The order will be marked completed and the rider payout recorded.',
+        confirmLabel: action === 'cancel' && mode === 'PASSENGER' ? 'Cancel and refund' : action === 'cancel' ? 'Release job' : 'Complete job',
+        destructive: action === 'cancel',
       }) : true;
       if (!approved) return;
-      const result = await apiPost<{ status: string }>(`/rider/jobs/${job.type.toLowerCase()}/${job.id}/${action}`,
-        action === 'complete' && job.type === 'PARCEL' ? { receiver_otp: otp[job.id] ?? '' } : {});
-      setNotice(`Job ${result.status.toLowerCase()}.`);
+      const result = await apiPost<{ status: string; refund_amount_ngn?: number }>(`/rider/jobs/${job.type.toLowerCase()}/${job.id}/${action}`,
+        action === 'complete' && job.type === 'PARCEL' ? { receiver_otp: otp[job.id] ?? '' } : { reason: 'CUSTOMER_CANCELLED' },
+        action === 'cancel' && mode === 'PASSENGER' ? { headers: { 'Idempotency-Key': crypto.randomUUID() } } : {});
+      setNotice(action === 'cancel' && mode === 'PASSENGER' && result.refund_amount_ngn
+        ? `${money(result.refund_amount_ngn)} was refunded to your wallet.`
+        : `Job ${result.status.toLowerCase()}.`);
       await load(true);
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Job update failed.');
@@ -151,6 +159,12 @@ export function RiderWorkspace({ mode }: { mode: Mode }) {
                   <button type="button" className="button-primary" disabled={Boolean(busy) || (job.type === 'PARCEL' && (otp[job.id] ?? '').length !== 6)} onClick={() => void transition(job, 'complete')}>
                     {job.type === 'PARCEL' && <ShieldCheck size={14} />} Complete
                   </button>
+                )}
+                {mode === 'PASSENGER' && ['OPEN', 'ACCEPTED'].includes(job.status) && (
+                  <button type="button" className="button-secondary" disabled={Boolean(busy)} onClick={() => void transition(job, 'cancel')}>Cancel &amp; refund</button>
+                )}
+                {mode !== 'PASSENGER' && ['ACCEPTED', 'IN_PROGRESS'].includes(job.status) && profile?.id === job.assigned_user_id && (
+                  <button type="button" className="button-secondary" disabled={Boolean(busy)} onClick={() => void transition(job, 'cancel')}>Release</button>
                 )}
               </div>
             </article>

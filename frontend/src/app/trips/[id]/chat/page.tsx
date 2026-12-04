@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { Clock3, MessageCircle, Paperclip, RefreshCw, Send, ShieldAlert, Wifi, WifiOff } from 'lucide-react';
-import { apiGet } from '@/lib/api-client';
+import { ApiError, apiGet } from '@/lib/api-client';
 import { friendlyError } from '@/lib/error-messages';
 import { realtimeLabel, useRealtime } from '@/lib/realtime';
 import { uploadMedia } from '@/lib/media-client';
@@ -11,6 +11,8 @@ import { WorkspaceShell } from '@/components/workspace-shell';
 import { EscalationDialog } from '@/components/escalation-dialog';
 
 type Message = { id: string; sender_id: string; content: string; attachment_media_id?: string | null; created_at: string };
+type ChatStatus = { status: string; arrived_at: string | null; chat_expires_at: string | null; escalated: boolean; expired: boolean };
+
 export default function TripChatPage() {
   const params = useParams<{ id: string }>();
   const tripId = params.id;
@@ -24,6 +26,8 @@ export default function TripChatPage() {
   const [escalating, setEscalating] = useState(false);
   const [escalationError, setEscalationError] = useState('');
   const [escalated, setEscalated] = useState(false);
+  const [chatStatus, setChatStatus] = useState<ChatStatus | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const loadHistory = useCallback(async () => {
@@ -32,11 +36,33 @@ export default function TripChatPage() {
       setMessages(data.messages ?? []);
       setError('');
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Trip chat could not be loaded.');
+      if (error instanceof ApiError && error.status === 410) {
+        setError('This trip arrived more than six minutes ago, so the chat window has closed.');
+      } else {
+        setError(error instanceof Error ? error.message : 'Trip chat could not be loaded.');
+      }
     }
   }, [tripId]);
 
-  useEffect(() => { void loadHistory(); }, [loadHistory]);
+  /** Poll the server-derived arrival deadline; the client clock only renders the remaining time. */
+  const loadStatus = useCallback(async () => {
+    try {
+      setChatStatus(await apiGet<ChatStatus>(`/trips/${tripId}/chat-status`));
+    } catch { /* Access may be revoked or the trip removed; history still governs what is shown. */ }
+  }, [tripId]);
+
+  useEffect(() => {
+    void loadHistory();
+    void loadStatus();
+    const statusTimer = window.setInterval(() => { if (document.visibilityState === 'visible') void loadStatus(); }, 15_000);
+    const clockTimer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => { window.clearInterval(statusTimer); window.clearInterval(clockTimer); };
+  }, [loadHistory, loadStatus]);
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === 'visible') { void loadStatus(); setNow(Date.now()); } };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [loadStatus]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages.length]);
   useEffect(() => subscribe((message) => {
     const event = String(message.event ?? '');
@@ -59,10 +85,22 @@ export default function TripChatPage() {
     try { send({ event: 'room:join', trip_id: tripId }); } catch { /* retry on next status change */ }
   }, [status, send, tripId]);
 
+  const countdown = useMemo(() => {
+    if (chatStatus?.escalated) return { label: 'Preserved by urgent report', expired: false };
+    if (!chatStatus?.chat_expires_at) return { label: 'Opens 6 minutes after arrival', expired: false };
+    const remaining = new Date(chatStatus.chat_expires_at).getTime() - now;
+    if (remaining <= 0) return { label: 'Chat window closed', expired: true };
+    const total = Math.floor(remaining / 1000);
+    const mm = String(Math.floor(total / 60)).padStart(2, '0');
+    const ss = String(total % 60).padStart(2, '0');
+    return { label: `Closes in ${mm}:${ss}`, expired: false };
+  }, [chatStatus, now]);
+  const windowExpired = countdown.expired || Boolean(chatStatus?.expired);
+
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault();
     const text = content.trim();
-    if ((!text && !file) || busy) return;
+    if ((!text && !file) || busy || windowExpired) return;
     setBusy(true); setError('');
     try {
       let attachment: string | undefined;
@@ -109,7 +147,7 @@ export default function TripChatPage() {
         {status === 'online' ? <Wifi size={15} /> : <WifiOff size={15} />}
         <span className={`dot is-${status}`} aria-hidden="true" />
         <span>Live chat · {realtimeLabel(status)}</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><Clock3 size={13} /> 6-minute retention after arrival</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><Clock3 size={13} /> {countdown.label}</span>
         <button type="button" className="retry-button" onClick={() => { channel.reconnectNow(); void loadHistory(); }}><RefreshCw size={13} /> Reconnect</button>
       </div>
 
@@ -137,13 +175,14 @@ export default function TripChatPage() {
           ))}
           <div ref={endRef} />
         </div>
+        {windowExpired && <p className="inline-error" role="status" style={{ margin: '12px 13px 0' }}>This chat window has closed. Open a support case if you still need help with this trip.</p>}
         <form className="chat-compose" onSubmit={(event) => void sendMessage(event)}>
-          <input aria-label="Message" placeholder={status === 'online' ? 'Write a message…' : 'Waiting for live connection…'} value={content} maxLength={2000} disabled={status !== 'online'} onChange={(event) => setContent(event.target.value)} />
+          <input aria-label="Message" placeholder={windowExpired ? 'Chat window closed' : status === 'online' ? 'Write a message…' : 'Waiting for live connection…'} value={content} maxLength={2000} disabled={status !== 'online' || windowExpired} onChange={(event) => setContent(event.target.value)} />
           <label className="button-secondary" style={{ position: 'relative', overflow: 'hidden' }}>
             <Paperclip size={16} />
             <input type="file" accept="image/jpeg,image/png,image/webp" style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
           </label>
-          <button type="submit" className="button-primary" disabled={busy || status !== 'online' || (!content.trim() && !file)}>{busy ? 'Sending…' : <><Send size={15} /> Send</>}</button>
+          <button type="submit" className="button-primary" disabled={busy || status !== 'online' || windowExpired || (!content.trim() && !file)}>{busy ? 'Sending…' : <><Send size={15} /> Send</>}</button>
         </form>
       </section>
       {file && <p className="inline-success"><Paperclip size={14} /> {file.name} ready to send.</p>}

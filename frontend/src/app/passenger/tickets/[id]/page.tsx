@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { ArrowRight, BusFront, Check, Clock3, Copy, Info, RefreshCw, ShieldCheck, Ticket as TicketIcon, TriangleAlert, Wallet } from 'lucide-react';
 import { apiGet, apiPost } from '@/lib/api-client';
 import { ApiError } from '@/lib/api-client';
+import { cacheOfflineTicket, type SignedTicket } from '@/lib/offline-ticket';
 import { WorkspaceShell } from '@/components/workspace-shell';
 import { PremiumTicketQR } from '@/components/premium-ticket-qr';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -41,6 +42,14 @@ export default function TicketDetailPage() {
       const found = data.tickets.find((item) => item.id === ticketId) ?? null;
       setTicket(found);
       if (!found) setError('We could not find that ticket in your account.');
+      const signed = found?.qr_payload as SignedTicket | undefined;
+      if (found && signed?.payload && signed?.signature) {
+        void cacheOfflineTicket({
+          id: found.id, manual_code: found.manual_code, park_name: found.park_name,
+          departure_at: found.departure_at, seat_code: found.seat_code,
+          signed, cached_at: new Date().toISOString(),
+        }).catch(() => undefined);
+      }
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Ticket could not be loaded.');
     }

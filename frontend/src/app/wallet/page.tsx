@@ -84,6 +84,7 @@ export default function WalletPage() {
             <span><ShieldCheck size={14} /> Verified account ledger</span>
             <span>{profile?.email_verified ? 'Email verified' : 'Verification required'}</span>
           </div>
+          <Link href="/withdraw" className="button-primary wallet-withdraw-cta"><ArrowUpRight size={15} /> Withdraw to bank</Link>
         </section>
         <section className="surface-card">
           <div className="workspace-pagehead"><div><span className="eyebrow">ADD MONEY</span><h2>{t('Fund wallet')}</h2><p>Pay securely through Paystack. Credits settle only after confirmation.</p></div><ArrowDownLeft size={20} /></div>
