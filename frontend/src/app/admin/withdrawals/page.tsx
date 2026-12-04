@@ -55,10 +55,10 @@ export default function AdminWithdrawalsPage() {
       return;
     }
     const confirmed = await confirmAction({
-      title: decision === 'APPROVED' ? `Approve ${money(item.net_amount_ngn)} payout?` : `Reject ${money(item.amount_ngn)} payout?`,
+      title: decision === 'APPROVED' ? `Approve ${money(item.amount_ngn)} bank payout?` : `Reject ${money(item.amount_ngn)} payout?`,
       message: decision === 'APPROVED'
-        ? `Approving sends ${money(item.net_amount_ngn)} to ${bankAccountLabel(item)} through Paystack. This moves real money and cannot be undone after settlement.`
-        : 'Rejecting returns the full amount to the user wallet immediately and records the reason for audit.',
+        ? `Approving sends ${money(item.amount_ngn)} to ${bankAccountLabel(item)} through Paystack. The user was debited ${money(item.debit_amount_ngn ?? item.amount_ngn + item.fee_ngn)} (including the ${money(item.fee_ngn)} platform fee). This moves real money and cannot be undone after settlement.`
+        : 'Rejecting returns the full debit — payout plus platform fee — to the user wallet immediately and records the reason for audit.',
       confirmLabel: decision === 'APPROVED' ? 'Approve payout' : 'Reject and refund',
       destructive: decision === 'REJECTED',
     });
@@ -116,9 +116,9 @@ export default function AdminWithdrawalsPage() {
                   <span className={statusBadgeClass(item.status)}>{statusCopy(item.status)}</span>
                 </div>
                 <div className="withdrawal-amounts">
-                  <div><span>Request</span><strong>{money(item.amount_ngn)}</strong></div>
-                  <div><span>Fee</span><strong>{money(item.fee_ngn)}</strong></div>
-                  <div><span>Net payout</span><strong>{money(item.net_amount_ngn)}</strong></div>
+                  <div><span>Amount to bank</span><strong>{money(item.amount_ngn)}</strong></div>
+                  <div><span>Platform fee</span><strong>{money(item.fee_ngn)}</strong></div>
+                  <div><span>Total debited</span><strong>{money(item.debit_amount_ngn ?? item.amount_ngn + item.fee_ngn)}</strong></div>
                 </div>
                 <div className="withdrawal-meta">
                   <code>{item.reference}</code>

@@ -14,11 +14,57 @@ export type BankAccount = {
   created_at: string;
 };
 
+export const MIN_WITHDRAWAL_NGN = 1_000;
+export const MAX_WITHDRAWAL_NGN = 5_000_000;
+export const WITHDRAWAL_FEE_NGN = 30;
+
+export type WalletSecurityState = {
+  pin_set: boolean;
+  is_wallet_locked: boolean;
+  wallet_pin_locked_until?: string | null;
+  email_alerts: boolean;
+  withdrawal_fee_ngn: number;
+  min_withdrawal_ngn: number;
+  max_withdrawal_ngn: number;
+};
+
+export function withdrawalBreakdown(amount: number) {
+  const payout = Number.isFinite(amount) ? Math.max(0, Math.trunc(amount)) : 0;
+  return {
+    payout,
+    fee: WITHDRAWAL_FEE_NGN,
+    debit: payout + WITHDRAWAL_FEE_NGN,
+  };
+}
+
+export function withdrawalAmountValid(amount: number): boolean {
+  return Number.isSafeInteger(amount) && amount >= MIN_WITHDRAWAL_NGN && amount <= MAX_WITHDRAWAL_NGN;
+}
+
+/** Epoch-ms deadline for a lockout of `seconds`, kept out of component render. */
+export function lockoutDeadline(seconds: number): number {
+  return Date.now() + Math.max(0, seconds) * 1000;
+}
+
+export function secondsUntil(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  const remaining = new Date(iso).getTime() - Date.now();
+  return remaining > 0 ? Math.ceil(remaining / 1000) : 0;
+}
+
+export function formatCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
 export type Withdrawal = {
   id: string;
   amount_ngn: number;
   fee_ngn: number;
   net_amount_ngn: number;
+  debit_amount_ngn?: number;
   status: string;
   reference: string;
   transfer_code?: string | null;

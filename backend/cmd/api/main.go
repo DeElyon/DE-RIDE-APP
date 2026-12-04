@@ -66,7 +66,7 @@ func main() {
 		hub.Broadcast(envelope.Room, envelope.Payload)
 	})
 
-	app.Use(cors.New(cors.Config{AllowOrigins: originList, AllowMethods: "GET,POST,PATCH,PUT,DELETE,OPTIONS", AllowHeaders: "Origin,Content-Type,Accept,Authorization,Idempotency-Key", MaxAge: 600}))
+	app.Use(cors.New(cors.Config{AllowOrigins: originList, AllowMethods: "GET,POST,PATCH,PUT,DELETE,OPTIONS", AllowHeaders: "Origin,Content-Type,Accept,Authorization,Idempotency-Key,X-Idempotency-Key", MaxAge: 600}))
 	app.Use(func(c *fiber.Ctx) error {
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("Referrer-Policy", "same-origin")
@@ -215,15 +215,17 @@ func main() {
 		var id, email, displayName, role, languagePref string
 		var roles []string
 		var emailVerified, bikerApproved, dispatchApproved, gpsOptIn bool
+		var walletPinSet, isWalletLocked, emailAlerts bool
+		var walletPinLockedUntil *time.Time
 		var createdAt time.Time
 		var balance int64
 		var freeTokens, purchasedTokens int
 		var freeExpiresAt *time.Time
-		err := db.QueryRow(c.UserContext(), `SELECT u.id,u.email,u.display_name,u.active_role,u.roles,u.email_verified,u.biker_approved,u.dispatch_approved,u.gps_opt_in,u.language_pref,u.created_at,COALESCE(w.balance_ngn,0),COALESCE(a.free_tokens,0),COALESCE(a.purchased_tokens,0),a.free_expires_at FROM users u LEFT JOIN wallet_accounts w ON w.user_id=u.id LEFT JOIN amebo_wallets a ON a.user_id=u.id WHERE u.id=$1`, me.UserID).Scan(&id, &email, &displayName, &role, &roles, &emailVerified, &bikerApproved, &dispatchApproved, &gpsOptIn, &languagePref, &createdAt, &balance, &freeTokens, &purchasedTokens, &freeExpiresAt)
+		err := db.QueryRow(c.UserContext(), `SELECT u.id,u.email,u.display_name,u.active_role,u.roles,u.email_verified,u.biker_approved,u.dispatch_approved,u.gps_opt_in,u.language_pref,u.wallet_pin_hash IS NOT NULL,u.is_wallet_locked,u.wallet_pin_locked_until,u.email_alerts,u.created_at,COALESCE(w.balance_ngn,0),COALESCE(a.free_tokens,0),COALESCE(a.purchased_tokens,0),a.free_expires_at FROM users u LEFT JOIN wallet_accounts w ON w.user_id=u.id LEFT JOIN amebo_wallets a ON a.user_id=u.id WHERE u.id=$1`, me.UserID).Scan(&id, &email, &displayName, &role, &roles, &emailVerified, &bikerApproved, &dispatchApproved, &gpsOptIn, &languagePref, &walletPinSet, &isWalletLocked, &walletPinLockedUntil, &emailAlerts, &createdAt, &balance, &freeTokens, &purchasedTokens, &freeExpiresAt)
 		if err != nil {
 			return c.Status(503).JSON(errJSON("ERR_PROFILE_UNAVAILABLE"))
 		}
-		return c.JSON(fiber.Map{"id": id, "email": email, "display_name": displayName, "active_role": role, "roles": roles, "email_verified": emailVerified, "biker_approved": bikerApproved, "dispatch_approved": dispatchApproved, "gps_opt_in": gpsOptIn, "language_pref": languagePref, "created_at": createdAt, "wallet_balance_ngn": balance, "amebo_free_tokens": freeTokens, "amebo_purchased_tokens": purchasedTokens, "amebo_free_expires_at": freeExpiresAt})
+		return c.JSON(fiber.Map{"id": id, "email": email, "display_name": displayName, "active_role": role, "roles": roles, "email_verified": emailVerified, "biker_approved": bikerApproved, "dispatch_approved": dispatchApproved, "gps_opt_in": gpsOptIn, "language_pref": languagePref, "wallet_pin_set": walletPinSet, "is_wallet_locked": isWalletLocked, "wallet_pin_locked_until": walletPinLockedUntil, "email_alerts": emailAlerts, "created_at": createdAt, "wallet_balance_ngn": balance, "amebo_free_tokens": freeTokens, "amebo_purchased_tokens": purchasedTokens, "amebo_free_expires_at": freeExpiresAt})
 	})
 	secure.Patch("/me/preferences", func(c *fiber.Ctx) error {
 		me := c.Locals("identity").(identity)
@@ -246,7 +248,7 @@ func main() {
 	})
 	secure.Get("/wallet/transactions", func(c *fiber.Ctx) error {
 		me := c.Locals("identity").(identity)
-		rows, err := db.Query(c.UserContext(), `SELECT id,entry_type,amount_ngn,created_at FROM ledger_entries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50`, me.UserID)
+		rows, err := db.Query(c.UserContext(), `SELECT id,entry_type,amount_ngn,platform_fee_ngn,payout_amount_ngn,created_at FROM ledger_entries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50`, me.UserID)
 		if err != nil {
 			return c.Status(503).JSON(errJSON("ERR_WALLET_UNAVAILABLE"))
 		}
@@ -254,12 +256,13 @@ func main() {
 		entries := make([]fiber.Map, 0)
 		for rows.Next() {
 			var id, entryType string
-			var amount int64
+			var amount, platformFee int64
+			var payout *int64
 			var createdAt time.Time
-			if err = rows.Scan(&id, &entryType, &amount, &createdAt); err != nil {
+			if err = rows.Scan(&id, &entryType, &amount, &platformFee, &payout, &createdAt); err != nil {
 				return c.Status(500).JSON(errJSON("ERR_DATABASE_QUERY"))
 			}
-			entries = append(entries, fiber.Map{"id": id, "type": entryType, "amount_ngn": amount, "created_at": createdAt})
+			entries = append(entries, fiber.Map{"id": id, "type": entryType, "amount_ngn": amount, "platform_fee_ngn": platformFee, "payout_amount_ngn": payout, "created_at": createdAt})
 		}
 		if err = rows.Err(); err != nil {
 			return c.Status(500).JSON(errJSON("ERR_DATABASE_QUERY"))

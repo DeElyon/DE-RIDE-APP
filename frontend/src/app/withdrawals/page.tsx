@@ -7,7 +7,7 @@ import { AccountProfile, ApiError, apiGet } from '@/lib/api-client';
 import { useLanguage } from '@/components/language-provider';
 import { WorkspaceShell } from '@/components/workspace-shell';
 import {
-  Withdrawal, downloadWithdrawalReceipt, money, statusBadgeClass, statusCopy,
+  WITHDRAWAL_FEE_NGN, Withdrawal, downloadWithdrawalReceipt, money, statusBadgeClass, statusCopy,
   withdrawalNeedsAttention,
 } from '@/lib/withdrawals';
 
@@ -99,9 +99,9 @@ export default function WithdrawalsPage() {
                   <span className={statusBadgeClass(item.status)}>{statusCopy(item.status)}</span>
                 </div>
                 <div className="withdrawal-amounts">
-                  <div><span>Requested</span><strong>{money(item.amount_ngn)}</strong></div>
-                  <div><span>Fee</span><strong>{money(item.fee_ngn)}</strong></div>
-                  <div><span>Net payout</span><strong>{money(item.net_amount_ngn)}</strong></div>
+                  <div><span>Amount to bank</span><strong>{money(item.amount_ngn)}</strong></div>
+                  <div><span>Platform fee</span><strong>{money(item.fee_ngn)}</strong></div>
+                  <div><span>Total debited</span><strong>{money(item.debit_amount_ngn ?? item.amount_ngn + item.fee_ngn)}</strong></div>
                 </div>
                 <div className="withdrawal-meta">
                   <code>{item.reference}</code>
@@ -120,7 +120,7 @@ export default function WithdrawalsPage() {
           </div>
         )}
       </section>
-      <p className="inline-hint"><ShieldCheck size={14} /> Failed or rejected payouts return the full amount to your wallet and create a signed reversal receipt.</p>
+      <p className="inline-hint"><ShieldCheck size={14} /> Failed or rejected payouts return the full debit — amount plus the {money(WITHDRAWAL_FEE_NGN)} fee — to your wallet and create a signed reversal receipt.</p>
     </WorkspaceShell>
   );
 }

@@ -445,7 +445,7 @@ func normalizeNigerianPhone(value string) string {
 	return ""
 }
 
-func sendOTP(to, code string) error {
+func sendTransactionalEmail(to, subject, body string) error {
 	host := os.Getenv("SMTP_HOST")
 	user := os.Getenv("SMTP_USER")
 	pass := os.Getenv("SMTP_PASS")
@@ -495,9 +495,15 @@ func sendOTP(to, code string) error {
 	if fromEmail == "" {
 		fromEmail = user
 	}
-	message := fmt.Sprintf("From: %s <%s>\r\nTo: %s\r\nSubject: Your DE RIDE verification code\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nYour verification code is %s. It expires in %d minutes. If you did not request it, ignore this email.\r\n", fromName, fromEmail, to, code, envInt32("OTP_EXPIRY_MINUTES", 10))
+	// Subjects are server-controlled constants, never user input.
+	message := fmt.Sprintf("From: %s <%s>\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n", fromName, fromEmail, to, subject, body)
 	if _, err = writer.Write([]byte(message)); err != nil {
 		return err
 	}
 	return writer.Close()
+}
+
+func sendOTP(to, code string) error {
+	body := fmt.Sprintf("Your verification code is %s. It expires in %d minutes. If you did not request it, ignore this email.", code, envInt32("OTP_EXPIRY_MINUTES", 10))
+	return sendTransactionalEmail(to, "Your DE RIDE verification code", body)
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNormalizeAccountNumber(t *testing.T) {
@@ -67,6 +68,44 @@ func TestWithdrawalIdempotencyKeyIsScopedToUser(t *testing.T) {
 	second := withdrawalIdempotencyKey("user-2", "same-key")
 	if first == second || !strings.Contains(first, "user-1") {
 		t.Fatalf("idempotency keys are not user-scoped: %q %q", first, second)
+	}
+}
+
+func TestWithdrawalFeeIsFlatThirtyNaira(t *testing.T) {
+	if withdrawalFeeNaira != 30 {
+		t.Fatalf("withdrawal fee = %d, want 30", withdrawalFeeNaira)
+	}
+	for _, amount := range []int64{1_000, 5_000, 5_000_000} {
+		debit := amount + withdrawalFeeNaira
+		if debit-amount != 30 {
+			t.Fatalf("amount %d: fee charged = %d, want 30", amount, debit-amount)
+		}
+	}
+}
+
+func TestValidWalletPIN(t *testing.T) {
+	for _, pin := range []string{"2580", "739184", "90517", "0000", "1234", "987654"} {
+		if !validWalletPIN(pin) {
+			t.Fatalf("validWalletPIN(%q) = false", pin)
+		}
+	}
+	for _, pin := range []string{"", "123", "1234567", "12a4", " 1234", "12 34"} {
+		if validWalletPIN(pin) {
+			t.Fatalf("validWalletPIN(%q) = true", pin)
+		}
+	}
+}
+
+func TestWalletPINLockSeconds(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	if seconds := walletPINLockSeconds(now.Add(-time.Minute), now); seconds != 0 {
+		t.Fatalf("expired lock seconds = %d, want 0", seconds)
+	}
+	if seconds := walletPINLockSeconds(now.Add(15*time.Minute), now); seconds != 900 {
+		t.Fatalf("lock seconds = %d, want 900", seconds)
+	}
+	if seconds := walletPINLockSeconds(now.Add(500*time.Millisecond), now); seconds != 1 {
+		t.Fatalf("sub-second lock seconds = %d, want 1", seconds)
 	}
 }
 

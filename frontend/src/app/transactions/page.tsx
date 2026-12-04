@@ -8,7 +8,11 @@ import { ReceiptResponse, verifySignedReceipt } from '@/lib/receipt-verifier';
 import { useLanguage } from '@/components/language-provider';
 import { WorkspaceShell } from '@/components/workspace-shell';
 
-type Tx = { id: string; category: string; amount_ngn: number; created_at: string; receipt_id?: string | null; payment_intent_id?: string | null };
+type Tx = {
+  id: string; category: string; amount_ngn: number; created_at: string;
+  platform_fee_ngn?: number; payout_amount_ngn?: number | null;
+  receipt_id?: string | null; payment_intent_id?: string | null;
+};
 type Envelope = { claims: string; signature: string; key_id?: string };
 
 const TABS = ['ALL', 'WALLET_FUNDING', 'WITHDRAWAL', 'WITHDRAWAL_REVERSAL', 'TICKET_PURCHASE', 'RIDER_ORDER', 'REFUND', 'SUBSCRIPTION', 'VTU_DATA', 'AMEBO_TOKENS'];
@@ -79,6 +83,9 @@ export default function TransactionsPage() {
               <div className="transaction-info">
                 <b>{item.category.replaceAll('_', ' ')}</b>
                 <small>{new Date(item.created_at).toLocaleString('en-NG')}</small>
+                {item.category === 'WITHDRAWAL' && (
+                  <small>Bank payout {money(item.payout_amount_ngn ?? 0)} · platform fee {money(item.platform_fee_ngn ?? 0)}</small>
+                )}
                 <code>{item.id}</code>
               </div>
               <strong className={item.amount_ngn >= 0 ? 'transaction-credit' : 'transaction-debit'}>{item.amount_ngn >= 0 ? '+' : ''}{money(item.amount_ngn)}</strong>

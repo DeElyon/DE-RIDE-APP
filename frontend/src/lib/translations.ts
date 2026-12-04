@@ -4,6 +4,7 @@ import { navCopy } from '@/lib/nav-translations';
 import { workspaceCopy } from '@/lib/workspace-translations';
 import { errorCopy } from '@/lib/error-translations';
 import { legalCopy } from '@/lib/legal-translations';
+import { walletCopy } from '@/lib/wallet-translations';
 
 export const languages = ['EN', 'YO', 'HA', 'IG', 'PCM'] as const;
 export type Language = (typeof languages)[number];
@@ -65,6 +66,7 @@ export function translate(language: Language, key: string, params?: Record<strin
     ?? workspaceCopy[language][key]
     ?? errorCopy[language][key]
     ?? legalCopy[language][key]
+    ?? walletCopy[language][key]
     ?? copy.EN[key]
     ?? sharedCopy.EN[key]
     ?? authCopy.EN[key]
@@ -73,6 +75,7 @@ export function translate(language: Language, key: string, params?: Record<strin
     ?? workspaceCopy.EN[key]
     ?? errorCopy.EN[key]
     ?? legalCopy.EN[key]
+    ?? walletCopy.EN[key]
     ?? key;
   return interpolate(text, params);
 }

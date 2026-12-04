@@ -28,8 +28,144 @@ import (
 const (
 	withdrawalMinNaira = 1_000
 	withdrawalMaxNaira = 5_000_000
-	withdrawalFeeNaira = 0
+	// The platform charges a flat ₦30 per payout. The wallet is debited
+	// amount+fee and the bank receives amount.
+	withdrawalFeeNaira       = 30
+	walletPINMinLength       = 4
+	walletPINMaxLength       = 6
+	walletPINMaxAttempts     = 3
+	walletPINLockoutDuration = 15 * time.Minute
+	walletPINSecuritySubject = "DE RIDE wallet security alert"
 )
+
+type walletPINState string
+
+const (
+	walletPINOK        walletPINState = "OK"
+	walletPINNotSet    walletPINState = "NOT_SET"
+	walletPINInvalid   walletPINState = "INVALID"
+	walletPINLocked    walletPINState = "LOCKED"
+	walletWalletLocked walletPINState = "WALLET_LOCKED"
+)
+
+type walletPINCheck struct {
+	State             walletPINState
+	AttemptsRemaining int
+	RetryAfterSeconds int64
+	LockedUntil       *time.Time
+}
+
+// validWalletPIN accepts any 4-6 digit PIN. Weak-PIN guidance belongs in the
+// UI, not in validation, so users are never blocked from a spec-valid PIN.
+func validWalletPIN(pin string) bool {
+	if len(pin) < walletPINMinLength || len(pin) > walletPINMaxLength {
+		return false
+	}
+	for _, r := range pin {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func walletPINLockSeconds(until time.Time, now time.Time) int64 {
+	if !until.After(now) {
+		return 0
+	}
+	seconds := int64((until.Sub(now) + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		return 1
+	}
+	return seconds
+}
+
+func sendWalletSecurityEmail(to string, lockedUntil time.Time) error {
+	body := fmt.Sprintf(
+		"We blocked new wallet withdrawals for your DE RIDE account after three incorrect withdrawal PIN attempts.\n\nWithdrawals will be available again after %s (WAT). If this was not you, reset your account password and wallet PIN immediately, then contact support.\n\nIf you did not attempt a withdrawal, ignore this message. Your wallet balance was not changed.",
+		lockedUntil.In(time.FixedZone("WAT", 60*60)).Format("2 Jan 2006 15:04"),
+	)
+	return sendTransactionalEmail(to, walletPINSecuritySubject, body)
+}
+
+// verifyWalletPIN performs a constant-time PIN check and owns the brute-force
+// lockout state. It deliberately commits its own transaction so failed-attempt
+// counters survive when the surrounding withdrawal transaction rolls back.
+func verifyWalletPIN(ctx context.Context, db *pgxpool.Pool, userID, pin string, requireUnlocked bool) (walletPINCheck, error) {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return walletPINCheck{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var hash *string
+	var locked bool
+	var failed int
+	var lockedUntil *time.Time
+	var email *string
+	err = tx.QueryRow(ctx, `SELECT wallet_pin_hash,is_wallet_locked,wallet_pin_failed_attempts,wallet_pin_locked_until,email FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&hash, &locked, &failed, &lockedUntil, &email)
+	if err != nil {
+		return walletPINCheck{}, err
+	}
+	now := time.Now()
+	if requireUnlocked && locked {
+		_ = tx.Commit(ctx)
+		return walletPINCheck{State: walletWalletLocked}, nil
+	}
+	if lockedUntil != nil && lockedUntil.After(now) {
+		_ = tx.Commit(ctx)
+		return walletPINCheck{State: walletPINLocked, RetryAfterSeconds: walletPINLockSeconds(*lockedUntil, now), LockedUntil: lockedUntil}, nil
+	}
+	if hash == nil || strings.TrimSpace(*hash) == "" {
+		_ = tx.Commit(ctx)
+		return walletPINCheck{State: walletPINNotSet}, nil
+	}
+	if !verifyPassword(pin, *hash) {
+		failed++
+		if failed >= walletPINMaxAttempts {
+			until := now.Add(walletPINLockoutDuration)
+			if _, err = tx.Exec(ctx, `UPDATE users SET wallet_pin_failed_attempts=0,wallet_pin_locked_until=$2,updated_at=now() WHERE id=$1`, userID, until); err != nil {
+				return walletPINCheck{}, err
+			}
+			if err = tx.Commit(ctx); err != nil {
+				return walletPINCheck{}, err
+			}
+			if email != nil && strings.TrimSpace(*email) != "" {
+				go func(to string) { _ = sendWalletSecurityEmail(to, until) }(strings.TrimSpace(*email))
+			}
+			return walletPINCheck{State: walletPINLocked, RetryAfterSeconds: walletPINLockSeconds(until, now), LockedUntil: &until}, nil
+		}
+		if _, err = tx.Exec(ctx, `UPDATE users SET wallet_pin_failed_attempts=$2,updated_at=now() WHERE id=$1`, userID, failed); err != nil {
+			return walletPINCheck{}, err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return walletPINCheck{}, err
+		}
+		return walletPINCheck{State: walletPINInvalid, AttemptsRemaining: walletPINMaxAttempts - failed}, nil
+	}
+	if _, err = tx.Exec(ctx, `UPDATE users SET wallet_pin_failed_attempts=0,wallet_pin_locked_until=NULL,updated_at=now() WHERE id=$1`, userID); err != nil {
+		return walletPINCheck{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return walletPINCheck{}, err
+	}
+	return walletPINCheck{State: walletPINOK}, nil
+}
+
+func walletPINError(c *fiber.Ctx, check walletPINCheck) error {
+	switch check.State {
+	case walletWalletLocked:
+		return c.Status(403).JSON(fiber.Map{"error": "ERR_WALLET_LOCKED", "message": "This wallet is locked. Unlock it before withdrawing.", "is_wallet_locked": true})
+	case walletPINLocked:
+		return c.Status(429).JSON(fiber.Map{"error": "ERR_WALLET_PIN_LOCKED", "message": "Too many incorrect PIN attempts. Withdrawals are paused for 15 minutes.", "retry_after_seconds": check.RetryAfterSeconds, "locked_until": check.LockedUntil})
+	case walletPINNotSet:
+		return c.Status(409).JSON(fiber.Map{"error": "ERR_WALLET_PIN_NOT_SET", "message": "Set a withdrawal PIN before withdrawing funds.", "pin_set": false})
+	case walletPINInvalid:
+		return c.Status(403).JSON(fiber.Map{"error": "ERR_WALLET_PIN_INVALID", "message": "That withdrawal PIN is incorrect.", "attempts_remaining": check.AttemptsRemaining})
+	default:
+		return c.Status(400).JSON(errJSON("ERR_WALLET_PIN_INVALID"))
+	}
+}
 
 type paystackBank struct {
 	Name string `json:"name"`
@@ -448,18 +584,188 @@ func registerWithdrawalRoutes(secure fiber.Router, db *pgxpool.Pool) {
 		return c.JSON(fiber.Map{"bank_accounts": accounts})
 	})
 
+	walletSecurityState := func(ctx context.Context, userID string) (fiber.Map, error) {
+		var pinSet, locked, emailAlerts bool
+		var lockedUntil *time.Time
+		var pinLockedUntil *time.Time
+		if err := db.QueryRow(ctx, `SELECT wallet_pin_hash IS NOT NULL,is_wallet_locked,wallet_pin_locked_until,email_alerts FROM users WHERE id=$1`, userID).
+			Scan(&pinSet, &locked, &pinLockedUntil, &emailAlerts); err != nil {
+			return nil, err
+		}
+		lockedUntil = pinLockedUntil
+		return fiber.Map{
+			"pin_set": pinSet, "is_wallet_locked": locked,
+			"wallet_pin_locked_until": lockedUntil, "email_alerts": emailAlerts,
+			"withdrawal_fee_ngn": withdrawalFeeNaira,
+			"min_withdrawal_ngn": withdrawalMinNaira, "max_withdrawal_ngn": withdrawalMaxNaira,
+		}, nil
+	}
+
+	secure.Get("/wallet/security", func(c *fiber.Ctx) error {
+		me := c.Locals("identity").(identity)
+		state, err := walletSecurityState(c.UserContext(), me.UserID)
+		if err != nil {
+			return c.Status(503).JSON(errJSON("ERR_WALLET_UNAVAILABLE"))
+		}
+		return c.JSON(state)
+	})
+
+	secure.Post("/wallet/set-pin", func(c *fiber.Ctx) error {
+		me := c.Locals("identity").(identity)
+		var req struct {
+			Pin        string `json:"pin"`
+			CurrentPin string `json:"current_pin"`
+		}
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(400).JSON(errJSON("ERR_WALLET_PIN_INVALID"))
+		}
+		pin := strings.TrimSpace(req.Pin)
+		if !validWalletPIN(pin) {
+			return c.Status(422).JSON(errJSON("ERR_WALLET_PIN_POLICY"))
+		}
+		tx, err := db.Begin(c.UserContext())
+		if err != nil {
+			return c.Status(503).JSON(errJSON("ERR_DATABASE_UNAVAILABLE"))
+		}
+		defer tx.Rollback(c.UserContext())
+		var existingHash *string
+		if err = tx.QueryRow(c.UserContext(), `SELECT wallet_pin_hash FROM users WHERE id=$1 FOR UPDATE`, me.UserID).Scan(&existingHash); err != nil {
+			return c.Status(404).JSON(errJSON("ERR_USER_NOT_FOUND"))
+		}
+		if existingHash != nil && strings.TrimSpace(*existingHash) != "" {
+			current := strings.TrimSpace(req.CurrentPin)
+			if current == "" || !verifyPassword(current, *existingHash) {
+				return c.Status(403).JSON(fiber.Map{"error": "ERR_WALLET_PIN_INVALID", "message": "Enter your current withdrawal PIN to change it."})
+			}
+		}
+		newHash, err := hashPassword(pin)
+		if err != nil {
+			return c.Status(500).JSON(errJSON("ERR_WALLET_PIN_SAVE_FAILED"))
+		}
+		if _, err = tx.Exec(c.UserContext(), `UPDATE users SET wallet_pin_hash=$2,wallet_pin_set_at=now(),wallet_pin_failed_attempts=0,wallet_pin_locked_until=NULL,updated_at=now() WHERE id=$1`, me.UserID, newHash); err != nil {
+			return c.Status(500).JSON(errJSON("ERR_WALLET_PIN_SAVE_FAILED"))
+		}
+		if err = tx.Commit(c.UserContext()); err != nil {
+			return c.Status(500).JSON(errJSON("ERR_WALLET_PIN_SAVE_FAILED"))
+		}
+		state, _ := walletSecurityState(c.UserContext(), me.UserID)
+		return c.JSON(state)
+	})
+
+	// Forgot-PIN recovery re-authenticates with the account password. The PIN
+	// lockout is cleared, but an explicit wallet lock stays in place until the
+	// user unlocks it with the new PIN.
+	secure.Post("/wallet/pin/reset", func(c *fiber.Ctx) error {
+		me := c.Locals("identity").(identity)
+		var req struct {
+			Password string `json:"password"`
+			Pin      string `json:"pin"`
+		}
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(400).JSON(errJSON("ERR_WALLET_PIN_INVALID"))
+		}
+		pin := strings.TrimSpace(req.Pin)
+		if !validWalletPIN(pin) {
+			return c.Status(422).JSON(errJSON("ERR_WALLET_PIN_POLICY"))
+		}
+		var passwordHash string
+		if err := db.QueryRow(c.UserContext(), `SELECT password_hash FROM users WHERE id=$1`, me.UserID).Scan(&passwordHash); err != nil {
+			return c.Status(404).JSON(errJSON("ERR_USER_NOT_FOUND"))
+		}
+		if strings.TrimSpace(req.Password) == "" || !verifyPassword(req.Password, passwordHash) {
+			return c.Status(403).JSON(errJSON("ERR_PASSWORD_INVALID"))
+		}
+		newHash, err := hashPassword(pin)
+		if err != nil {
+			return c.Status(500).JSON(errJSON("ERR_WALLET_PIN_SAVE_FAILED"))
+		}
+		if _, err = db.Exec(c.UserContext(), `UPDATE users SET wallet_pin_hash=$2,wallet_pin_set_at=now(),wallet_pin_failed_attempts=0,wallet_pin_locked_until=NULL,updated_at=now() WHERE id=$1`, me.UserID, newHash); err != nil {
+			return c.Status(500).JSON(errJSON("ERR_WALLET_PIN_SAVE_FAILED"))
+		}
+		state, _ := walletSecurityState(c.UserContext(), me.UserID)
+		return c.JSON(state)
+	})
+
+	// Toggle the wallet lock. Locking is immediately effective; unlocking must
+	// be confirmed with the withdrawal PIN.
+	secure.Post("/wallet/lock", func(c *fiber.Ctx) error {
+		me := c.Locals("identity").(identity)
+		var req struct {
+			Locked bool   `json:"locked"`
+			Pin    string `json:"pin"`
+		}
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(400).JSON(errJSON("ERR_INVALID_REQUEST"))
+		}
+		if req.Locked {
+			var pinSet bool
+			if err := db.QueryRow(c.UserContext(), `SELECT wallet_pin_hash IS NOT NULL FROM users WHERE id=$1`, me.UserID).Scan(&pinSet); err != nil {
+				return c.Status(404).JSON(errJSON("ERR_USER_NOT_FOUND"))
+			}
+			if !pinSet {
+				return c.Status(409).JSON(fiber.Map{"error": "ERR_WALLET_PIN_NOT_SET", "message": "Set a withdrawal PIN before locking your wallet.", "pin_set": false})
+			}
+			if _, err := db.Exec(c.UserContext(), `UPDATE users SET is_wallet_locked=true,wallet_locked_at=COALESCE(wallet_locked_at,now()),updated_at=now() WHERE id=$1`, me.UserID); err != nil {
+				return c.Status(500).JSON(errJSON("ERR_WALLET_LOCK_FAILED"))
+			}
+		} else {
+			check, err := verifyWalletPIN(c.UserContext(), db, me.UserID, strings.TrimSpace(req.Pin), false)
+			if err != nil {
+				return c.Status(503).JSON(errJSON("ERR_WALLET_UNAVAILABLE"))
+			}
+			if check.State != walletPINOK {
+				return walletPINError(c, check)
+			}
+			if _, err := db.Exec(c.UserContext(), `UPDATE users SET is_wallet_locked=false,wallet_locked_at=NULL,updated_at=now() WHERE id=$1`, me.UserID); err != nil {
+				return c.Status(500).JSON(errJSON("ERR_WALLET_LOCK_FAILED"))
+			}
+		}
+		state, _ := walletSecurityState(c.UserContext(), me.UserID)
+		return c.JSON(state)
+	})
+
+	secure.Patch("/wallet/security", func(c *fiber.Ctx) error {
+		me := c.Locals("identity").(identity)
+		var req struct {
+			EmailAlerts *bool `json:"email_alerts"`
+		}
+		if err := c.BodyParser(&req); err != nil || req.EmailAlerts == nil {
+			return c.Status(400).JSON(errJSON("ERR_INVALID_REQUEST"))
+		}
+		if _, err := db.Exec(c.UserContext(), `UPDATE users SET email_alerts=$2,updated_at=now() WHERE id=$1`, me.UserID, *req.EmailAlerts); err != nil {
+			return c.Status(500).JSON(errJSON("ERR_PREFERENCES_UPDATE_FAILED"))
+		}
+		state, _ := walletSecurityState(c.UserContext(), me.UserID)
+		return c.JSON(state)
+	})
+
 	secure.Post("/wallet/withdraw", func(c *fiber.Ctx) error {
 		me := c.Locals("identity").(identity)
 		var req struct {
 			AmountNaira   int64  `json:"amount_ngn"`
 			BankAccountID string `json:"bank_account_id"`
+			Pin           string `json:"pin"`
 		}
 		if err := c.BodyParser(&req); err != nil || !validWithdrawalAmount(req.AmountNaira) || strings.TrimSpace(req.BankAccountID) == "" {
 			return c.Status(422).JSON(errJSON("ERR_WITHDRAWAL_AMOUNT_INVALID"))
 		}
-		clientKey := strings.TrimSpace(c.Get("Idempotency-Key"))
+		clientKey := strings.TrimSpace(c.Get("X-Idempotency-Key"))
+		if clientKey == "" {
+			clientKey = strings.TrimSpace(c.Get("Idempotency-Key"))
+		}
 		if len(clientKey) < 12 || len(clientKey) > 120 {
 			return c.Status(400).JSON(errJSON("ERR_IDEMPOTENCY_KEY_REQUIRED"))
+		}
+		pin := strings.TrimSpace(req.Pin)
+		if pin == "" {
+			return c.Status(422).JSON(fiber.Map{"error": "ERR_WALLET_PIN_REQUIRED", "message": "Enter your withdrawal PIN to continue."})
+		}
+		pinCheck, err := verifyWalletPIN(c.UserContext(), db, me.UserID, pin, true)
+		if err != nil {
+			return c.Status(503).JSON(errJSON("ERR_WALLET_UNAVAILABLE"))
+		}
+		if pinCheck.State != walletPINOK {
+			return walletPINError(c, pinCheck)
 		}
 		if !requirePaystack() {
 			return c.Status(503).JSON(errJSON("ERR_PAYMENT_SERVICE_NOT_CONFIGURED"))
@@ -482,7 +788,7 @@ func registerWithdrawalRoutes(secure fiber.Router, db *pgxpool.Pool) {
 		if err = tx.QueryRow(c.UserContext(), `SELECT id,status,amount_ngn,fee_ngn,net_amount_ngn FROM withdrawal_requests WHERE idempotency_key=$1`, key).Scan(&existingID, &existingStatus, &existingAmount, &existingFee, &existingNet); err == nil {
 			var balance int64
 			_ = tx.QueryRow(c.UserContext(), `SELECT balance_ngn FROM wallet_accounts WHERE user_id=$1`, me.UserID).Scan(&balance)
-			return c.JSON(fiber.Map{"id": existingID, "status": existingStatus, "amount_ngn": existingAmount, "fee_ngn": existingFee, "net_amount_ngn": existingNet, "wallet_balance_ngn": balance, "replayed": true})
+			return c.JSON(fiber.Map{"id": existingID, "status": existingStatus, "amount_ngn": existingAmount, "fee_ngn": existingFee, "net_amount_ngn": existingNet, "debit_amount_ngn": existingAmount + existingFee, "wallet_balance_ngn": balance, "replayed": true})
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return c.Status(500).JSON(errJSON("ERR_DATABASE_QUERY"))
 		}
@@ -512,7 +818,7 @@ func registerWithdrawalRoutes(secure fiber.Router, db *pgxpool.Pool) {
 			INSERT INTO payment_intents(user_id,intent_type,payment_method,idempotency_key,provider_reference,amount_kobo,status,purpose_id,metadata)
 			VALUES($1,'WALLET_WITHDRAWAL','PAYSTACK',$2,$3,$4,'CREATED',$5,$6::jsonb)
 			RETURNING id`, me.UserID, intentKey, reference, total*100, withdrawalID,
-			fmt.Sprintf(`{"amount_ngn":%d,"fee_ngn":%d,"bank_last4":"%s"}`, req.AmountNaira, withdrawalFeeNaira, last4)).Scan(&intentID)
+			fmt.Sprintf(`{"amount_ngn":%d,"fee_ngn":%d,"payout_amount_ngn":%d,"bank_last4":"%s"}`, req.AmountNaira, withdrawalFeeNaira, req.AmountNaira, last4)).Scan(&intentID)
 		if err != nil {
 			return c.Status(500).JSON(errJSON("ERR_WITHDRAWAL_CREATE_FAILED"))
 		}
@@ -521,24 +827,29 @@ func registerWithdrawalRoutes(secure fiber.Router, db *pgxpool.Pool) {
 		if err != nil {
 			return c.Status(500).JSON(errJSON("ERR_WITHDRAWAL_LEDGER_FAILED"))
 		}
+		if _, err = tx.Exec(c.UserContext(), `UPDATE ledger_entries SET platform_fee_ngn=$2,payout_amount_ngn=$3 WHERE id=$1`, ledgerID, withdrawalFeeNaira, req.AmountNaira); err != nil {
+			return c.Status(500).JSON(errJSON("ERR_WITHDRAWAL_LEDGER_FAILED"))
+		}
 		_, err = tx.Exec(c.UserContext(), `
 			INSERT INTO withdrawal_requests(id,user_id,payment_intent_id,bank_account_id,amount_ngn,fee_ngn,net_amount_ngn,status,idempotency_key,provider_reference,ledger_entry_id)
 			VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING_REVIEW',$8,$9,$10)`,
-			withdrawalID, me.UserID, intentID, req.BankAccountID, req.AmountNaira, withdrawalFeeNaira, req.AmountNaira-withdrawalFeeNaira, key, reference, ledgerID)
+			withdrawalID, me.UserID, intentID, req.BankAccountID, req.AmountNaira, withdrawalFeeNaira, req.AmountNaira, key, reference, ledgerID)
 		if err != nil {
 			return c.Status(500).JSON(errJSON("ERR_WITHDRAWAL_CREATE_FAILED"))
 		}
 
 		if receiptSigningConfigured() {
 			claims := map[string]any{
-				"receipt_id": uuid.NewString(),
-				"user_id":    me.UserID,
-				"type":       "WITHDRAWAL",
-				"reference":  reference,
-				"amount_ngn": total,
-				"bank_last4": last4,
-				"status":     "PENDING_REVIEW",
-				"created_at": time.Now().UTC().Format(time.RFC3339),
+				"receipt_id":        uuid.NewString(),
+				"user_id":           me.UserID,
+				"type":              "WITHDRAWAL",
+				"reference":         reference,
+				"amount_ngn":        total,
+				"platform_fee_ngn":  withdrawalFeeNaira,
+				"payout_amount_ngn": req.AmountNaira,
+				"bank_last4":        last4,
+				"status":            "PENDING_REVIEW",
+				"created_at":        time.Now().UTC().Format(time.RFC3339),
 			}
 			if err = storeSignedReceipt(c.UserContext(), tx, me.UserID, "WITHDRAWAL", ledgerID, claims); err != nil {
 				return c.Status(500).JSON(errJSON("ERR_RECEIPT_SIGNING_FAILED"))
@@ -558,8 +869,8 @@ func registerWithdrawalRoutes(secure fiber.Router, db *pgxpool.Pool) {
 		return c.Status(201).JSON(fiber.Map{
 			"id": withdrawalID, "payment_intent_id": intentID, "reference": reference,
 			"status": "PENDING_REVIEW", "amount_ngn": req.AmountNaira,
-			"fee_ngn": withdrawalFeeNaira, "net_amount_ngn": req.AmountNaira - withdrawalFeeNaira,
-			"wallet_balance_ngn": balance - total,
+			"fee_ngn": withdrawalFeeNaira, "net_amount_ngn": req.AmountNaira,
+			"debit_amount_ngn": total, "wallet_balance_ngn": balance - total,
 		})
 	})
 
@@ -728,7 +1039,8 @@ func scanWithdrawals(rows pgx.Rows, admin bool) []fiber.Map {
 		}
 		items = append(items, fiber.Map{
 			"id": item.ID, "amount_ngn": item.Amount, "fee_ngn": item.Fee, "net_amount_ngn": item.Net,
-			"status": item.Status, "reference": item.Reference, "transfer_code": item.TransferCode,
+			"debit_amount_ngn": item.Amount + item.Fee,
+			"status":           item.Status, "reference": item.Reference, "transfer_code": item.TransferCode,
 			"failure_reason": item.FailureReason, "created_at": item.CreatedAt, "settled_at": item.SettledAt,
 			"bank_name": item.BankName, "last4": item.Last4, "account_name": item.AccountName,
 			"receipt_id": item.ReceiptID, "signed_receipt": item.SignedPayload,
@@ -752,7 +1064,8 @@ func scanAdminWithdrawals(rows pgx.Rows) []fiber.Map {
 		}
 		items = append(items, fiber.Map{
 			"id": id, "amount_ngn": amount, "fee_ngn": fee, "net_amount_ngn": net,
-			"status": status, "reference": reference, "transfer_code": derefString(transferCode),
+			"debit_amount_ngn": amount + fee,
+			"status":           status, "reference": reference, "transfer_code": derefString(transferCode),
 			"failure_reason": derefString(failureReason), "created_at": createdAt, "settled_at": settledAt,
 			"bank_name": bankName, "last4": last4, "account_name": accountName,
 			"receipt_id": receiptID, "signed_receipt": signedPayload,

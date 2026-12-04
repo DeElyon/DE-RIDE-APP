@@ -2,31 +2,30 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Banknote, CheckCircle2, Clock3, Landmark, Plus, RefreshCw, ShieldCheck, Wallet } from 'lucide-react';
+import {
+  ArrowUpRight, Banknote, CheckCircle2, Clock3, KeyRound, Landmark, Lock, Plus, RefreshCw,
+  ShieldCheck, Unlock, Wallet,
+} from 'lucide-react';
 import { AccountProfile, ApiError, apiGet, apiPost } from '@/lib/api-client';
-import { useConfirm } from '@/components/confirm-provider';
 import { useLanguage } from '@/components/language-provider';
 import { WorkspaceShell } from '@/components/workspace-shell';
+import { WithdrawDialog } from '@/components/withdraw-dialog';
+import { WalletSecurityDialog, type WalletSecurityMode } from '@/components/wallet-security-dialog';
 import {
-  Bank, BankAccount, FALLBACK_BANKS, Withdrawal, bankAccountLabel, money,
-  statusBadgeClass, statusCopy,
+  Bank, BankAccount, FALLBACK_BANKS, MIN_WITHDRAWAL_NGN, WITHDRAWAL_FEE_NGN, WalletSecurityState,
+  Withdrawal, bankAccountLabel, money, statusBadgeClass, statusCopy,
 } from '@/lib/withdrawals';
 
 type ResolvedAccount = { account_name: string; bank_name: string; bank_code: string; last4: string };
-type WithdrawalResult = {
-  id: string; status: string; amount_ngn: number; net_amount_ngn: number;
-  wallet_balance_ngn: number; replayed?: boolean;
-};
 
 export default function WithdrawPage() {
   const { t } = useLanguage();
-  const { confirmAction } = useConfirm();
   const [profile, setProfile] = useState<AccountProfile | null>(null);
+  const [security, setSecurity] = useState<WalletSecurityState | null>(null);
   const [banks, setBanks] = useState<Bank[]>(FALLBACK_BANKS);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [recent, setRecent] = useState<Withdrawal[]>([]);
   const [selectedId, setSelectedId] = useState('');
-  const [amount, setAmount] = useState('5000');
   const [bankCode, setBankCode] = useState('058');
   const [accountNumber, setAccountNumber] = useState('');
   const [resolved, setResolved] = useState<ResolvedAccount | null>(null);
@@ -35,15 +34,19 @@ export default function WithdrawPage() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [securityMode, setSecurityMode] = useState<WalletSecurityMode | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [me, savedAccounts, withdrawals] = await Promise.all([
+      const [me, savedAccounts, withdrawals, walletSecurity] = await Promise.all([
         apiGet<AccountProfile>('/me'),
         apiGet<{ bank_accounts: BankAccount[] }>('/wallet/bank-accounts'),
         apiGet<{ withdrawals: Withdrawal[] }>('/wallet/withdrawals'),
+        apiGet<WalletSecurityState>('/wallet/security'),
       ]);
       setProfile(me);
+      setSecurity(walletSecurity);
       setAccounts(savedAccounts.bank_accounts ?? []);
       setRecent((withdrawals.withdrawals ?? []).slice(0, 4));
       setSelectedId((current) => {
@@ -75,8 +78,8 @@ export default function WithdrawPage() {
     [accounts, selectedId],
   );
   const selectedBankName = banks.find((bank) => bank.code === bankCode)?.name ?? resolved?.bank_name ?? bankCode;
-  const amountNumber = Number(amount);
-  const amountValid = Number.isSafeInteger(amountNumber) && amountNumber >= 1_000 && amountNumber <= 5_000_000;
+  const pinSet = Boolean(security?.pin_set ?? profile?.wallet_pin_set);
+  const walletLocked = Boolean(security?.is_wallet_locked ?? profile?.is_wallet_locked);
 
   async function verifyAccount() {
     const digits = accountNumber.replace(/\D/g, '');
@@ -118,29 +121,15 @@ export default function WithdrawPage() {
     }
   }
 
-  async function withdraw(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!amountValid) { setError('Enter an amount from ₦1,000 to ₦5,000,000.'); return; }
-    if (!selectedAccount) { setError('Choose or add a verified bank account first.'); return; }
-    const approved = await confirmAction({
-      title: `Request ${money(amountNumber)} withdrawal?`,
-      message: `Your wallet will be debited now and sent to ${bankAccountLabel(selectedAccount)} after admin review. Rejected or failed transfers are returned to your wallet automatically.`,
-      confirmLabel: 'Request withdrawal',
-    });
-    if (!approved) return;
-    setBusy('withdraw'); setError(''); setNotice('');
+  async function lockWallet() {
+    setBusy('lock'); setError(''); setNotice('');
     try {
-      const result = await apiPost<WithdrawalResult>('/wallet/withdraw', {
-        amount_ngn: amountNumber,
-        bank_account_id: selectedAccount.id,
-      }, { headers: { 'Idempotency-Key': crypto.randomUUID() } });
-      setNotice(result.replayed
-        ? `This withdrawal was already submitted. Current status: ${statusCopy(result.status)}.`
-        : `${money(result.amount_ngn)} is awaiting review. New balance: ${money(result.wallet_balance_ngn)}.`);
-      setAmount('5000');
-      await load();
-    } catch (withdrawError) {
-      setError(withdrawError instanceof Error ? withdrawError.message : 'Withdrawal could not be submitted.');
+      const state = await apiPost<WalletSecurityState>('/wallet/lock', { locked: true });
+      setSecurity(state);
+      setWithdrawOpen(false);
+      setNotice(t('Wallet locked. Withdrawals are paused until you unlock with your PIN.'));
+    } catch (lockError) {
+      setError(lockError instanceof Error ? lockError.message : 'Your wallet could not be locked.');
     } finally {
       setBusy('');
     }
@@ -149,41 +138,75 @@ export default function WithdrawPage() {
   return (
     <WorkspaceShell
       title={t('Withdraw to bank')}
-      subtitle="Move wallet funds to a verified Nigerian bank account with admin-reviewed, auditable payouts."
+      subtitle={`Move wallet funds to a verified Nigerian bank account. A flat ${money(WITHDRAWAL_FEE_NGN)} platform fee applies per payout.`}
       backHref="/wallet"
       role={profile?.active_role}
     >
       {error && <p className="inline-error" role="alert">{error}</p>}
       {notice && <p className="inline-success" role="status"><ShieldCheck size={14} /> {notice}</p>}
 
+      {walletLocked && (
+        <section className="wallet-locked-banner" role="alert">
+          <span className="wallet-locked-icon"><Lock size={20} /></span>
+          <div>
+            <b>{t('Withdrawals are locked')}</b>
+            <p>{t('Your money is safe and still in your wallet. Unlock with your withdrawal PIN to send funds to your bank.')}</p>
+          </div>
+          <button type="button" className="button-primary" onClick={() => setSecurityMode('unlock')}><Unlock size={15} /> {t('Unlock wallet')}</button>
+        </section>
+      )}
+
+      {!walletLocked && !pinSet && (
+        <section className="wallet-pin-banner" role="status">
+          <span className="wallet-locked-icon"><KeyRound size={20} /></span>
+          <div>
+            <b>{t('Set a withdrawal PIN')}</b>
+            <p>{t('Protect your wallet with a 4–6 digit PIN before your first bank payout. Three wrong attempts pause withdrawals for 15 minutes.')}</p>
+          </div>
+          <button type="button" className="button-primary" onClick={() => setSecurityMode('set')}>{t('Set PIN')}</button>
+        </section>
+      )}
+
       <div className="split-view">
         <section className="surface-card">
           <div className="workspace-pagehead">
-            <div><span className="eyebrow">BANK PAYOUT</span><h2>{t('Request a withdrawal')}</h2><p>No transfer fee. Payouts are reviewed before they are sent.</p></div>
+            <div><span className="eyebrow">BANK PAYOUT</span><h2>{t('Request a withdrawal')}</h2><p>{t('A flat {fee} platform fee applies. Your bank receives the full amount you enter.', { fee: money(WITHDRAWAL_FEE_NGN) })}</p></div>
             <Banknote size={21} />
           </div>
           <div className="withdraw-balance">
             <div><span>{t('Available balance')}</span><strong>{profile ? money(profile.wallet_balance_ngn) : '—'}</strong></div>
             <Link href="/wallet" className="button-secondary"><Wallet size={14} /> Wallet</Link>
           </div>
-          <form className="support-form" style={{ marginTop: 14 }} onSubmit={(event) => void withdraw(event)}>
-            <label className="field"><span>{t('Amount to withdraw (₦)')}</span><input type="number" min="1000" max="5000000" step="100" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
-            <div className="ticket-filters">
-              {[1_000, 5_000, 10_000, 50_000].map((value) => (
-                <button type="button" key={value} className={amount === String(value) ? 'is-active' : ''} onClick={() => setAmount(String(value))}>{money(value)}</button>
-              ))}
-            </div>
-            <div className="withdraw-summary">
-              <span>Bank fee <b>{money(0)}</b></span>
-              <span>You receive <b>{amountValid ? money(amountNumber) : '—'}</b></span>
-              <span>Destination <b>{selectedAccount ? bankAccountLabel(selectedAccount) : 'Not selected'}</b></span>
-            </div>
-            <button type="submit" className="button-primary" disabled={busy !== '' || amountNumber < 1000 || !selectedAccount || !profile?.email_verified}>
-              {busy === 'withdraw' ? 'Submitting request…' : t('Continue to review')} <ArrowUpRight size={15} />
-            </button>
-            {!profile?.email_verified && <p className="inline-hint">Verify your email before withdrawing funds.</p>}
-            <p className="inline-hint"><Clock3 size={14} /> Approved payouts are usually sent within minutes. You will be notified at each status change.</p>
-          </form>
+          <div className="withdraw-summary" style={{ marginTop: 14 }}>
+            <span>Minimum withdrawal <b>{money(MIN_WITHDRAWAL_NGN)}</b></span>
+            <span>Platform fee <b>{money(WITHDRAWAL_FEE_NGN)}</b></span>
+            <span>Bank payout <b>Full amount entered</b></span>
+            <span>Destination <b>{selectedAccount ? bankAccountLabel(selectedAccount) : 'Not selected'}</b></span>
+          </div>
+          {security?.wallet_pin_locked_until && (
+            <p className="inline-hint"><Clock3 size={14} /> PIN attempts are paused until {new Date(security.wallet_pin_locked_until).toLocaleTimeString('en-NG')}.</p>
+          )}
+          <div className="console-actions" style={{ marginTop: 14 }}>
+            {!pinSet ? (
+              <button type="button" className="button-primary" onClick={() => setSecurityMode('set')}><KeyRound size={15} /> {t('Set PIN')}</button>
+            ) : walletLocked ? (
+              <button type="button" className="button-primary" onClick={() => setSecurityMode('unlock')}><Unlock size={15} /> {t('Unlock wallet')}</button>
+            ) : (
+              <button
+                type="button"
+                className="button-primary"
+                disabled={!selectedAccount || !profile?.email_verified}
+                onClick={() => setWithdrawOpen(true)}
+              >
+                {t('Continue to review')} <ArrowUpRight size={15} />
+              </button>
+            )}
+            {pinSet && !walletLocked && (
+              <button type="button" className="button-secondary" disabled={busy !== ''} onClick={() => void lockWallet()}><Lock size={14} /> {busy === 'lock' ? 'Locking…' : t('Lock wallet')}</button>
+            )}
+          </div>
+          {!profile?.email_verified && <p className="inline-hint">Verify your email before withdrawing funds.</p>}
+          <p className="inline-hint"><Clock3 size={14} /> Payouts are reviewed before they are sent. You will be notified at each status change.</p>
         </section>
 
         <section className="surface-card">
@@ -237,12 +260,36 @@ export default function WithdrawPage() {
                 <span className="transaction-icon"><ArrowUpRight size={18} /></span>
                 <div className="transaction-info"><b>{bankAccountLabel(item)}</b><small>{new Date(item.created_at).toLocaleString('en-NG')} · {item.reference}</small></div>
                 <span className={statusBadgeClass(item.status)}>{statusCopy(item.status)}</span>
-                <strong className="transaction-debit">-{money(item.amount_ngn)}</strong>
+                <strong className="transaction-debit">-{money(item.debit_amount_ngn ?? item.amount_ngn + item.fee_ngn)}</strong>
               </article>
             ))}
           </div>
         )}
       </section>
+
+      <WithdrawDialog
+        open={withdrawOpen}
+        profile={profile}
+        accounts={accounts}
+        selectedAccountId={selectedId}
+        onSelectAccount={setSelectedId}
+        onClose={() => setWithdrawOpen(false)}
+        onSuccess={(message) => { setNotice(message); void load(); }}
+        onSecurityChange={() => void load()}
+      />
+
+      <WalletSecurityDialog
+        open={securityMode !== null}
+        mode={securityMode ?? 'set'}
+        pinSet={pinSet}
+        onClose={() => setSecurityMode(null)}
+        onSuccess={(state, message) => {
+          setSecurity(state);
+          setNotice(message);
+          setSecurityMode(null);
+          void load();
+        }}
+      />
     </WorkspaceShell>
   );
 }

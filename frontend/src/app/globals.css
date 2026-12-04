@@ -811,3 +811,65 @@ html[data-theme="light"] .offline-ticket-saved{color:#52666d}
   html{scroll-behavior:auto}
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
+
+/* Wallet security: PIN, wallet lock, and the fee-aware withdraw dialog. */
+.wallet-locked-banner,.wallet-pin-banner{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 16px;padding:14px 16px;border-radius:13px;border:1px solid #7a5d29;background:#f59e0b12}
+.wallet-pin-banner{border-color:#2f6f73;background:#1a7d8212}
+.wallet-locked-icon{width:42px;height:42px;flex:0 0 auto;display:grid;place-items:center;border-radius:11px;border:1px solid #7a5d29;background:#f59e0b18;color:#f5c46c}
+.wallet-pin-banner .wallet-locked-icon{border-color:#2f6f73;background:#1a7d8220;color:#9fe8e2}
+.wallet-locked-banner>div,.wallet-pin-banner>div{flex:1 1 240px;min-width:0}
+.wallet-locked-banner b,.wallet-pin-banner b{display:block;color:#f6e7c7;font-size:13px}
+.wallet-pin-banner b{color:#d7f5f2}
+.wallet-locked-banner p,.wallet-pin-banner p{margin:3px 0 0;color:var(--mist);font-size:11px;line-height:1.55}
+.wallet-locked-banner .button-primary,.wallet-pin-banner .button-primary{flex:0 0 auto}
+.wallet-lock-countdown{display:flex;align-items:center;gap:7px;margin:10px 0 0;padding:9px 11px;border:1px solid #74494c;border-radius:9px;background:#f46a6a14;color:#ffb3ab;font-size:12px;font-weight:700}
+.wallet-lock-countdown strong{font-variant-numeric:tabular-nums;color:#fff}
+
+.wallet-security-panel .workspace-pagehead{margin-bottom:12px}
+.wallet-security-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:6px}
+.wallet-security-item{display:flex;align-items:flex-start;gap:11px;flex-wrap:wrap;padding:14px;border:1px solid var(--line);border-radius:12px;background:#202c31}
+.wallet-security-item>div{flex:1 1 150px;min-width:0}
+.wallet-security-item b{display:block;color:#e8f1f2;font-size:12px}
+.wallet-security-item p{margin:4px 0 0;color:var(--mist);font-size:10px;line-height:1.55}
+.wallet-security-item>button{flex:0 0 auto;margin-left:auto}
+.wallet-security-icon{width:40px;height:40px;flex:0 0 auto;display:grid;place-items:center;border-radius:10px;border:1px solid var(--line);background:#1d292e;color:#8fa4ab}
+.wallet-security-icon.is-ok{border-color:#2f7058;background:#10b98118;color:#7bd8a8}
+.wallet-security-icon.is-locked{border-color:#7a5d29;background:#f59e0b18;color:#f5c46c}
+.wallet-security-panel>.inline-link{margin-top:14px}
+
+.withdraw-dialog{width:min(480px,100%)}
+.withdraw-dialog-form{margin-top:14px;display:grid;gap:11px}
+.withdraw-dialog .ticket-filters{margin-top:-2px}
+.withdraw-destination{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid #2f6f73;border-radius:10px;background:#1a7d8214;color:#9fe8e2}
+.withdraw-destination span{display:grid;gap:2px;min-width:0}
+.withdraw-destination b{color:#e6fbf9;font-size:11px}
+.withdraw-destination small{color:var(--mist);font-size:10px}
+.withdraw-forgot{align-self:flex-start;margin-top:-4px}
+.withdraw-summary{margin-top:2px}
+
+.wallet-security-card{width:min(440px,100%)}
+.wallet-security-form{margin-top:14px;display:grid;gap:11px}
+
+html[data-theme="light"] .wallet-locked-banner{border-color:#dcc38a;background:#fdf6e7}
+html[data-theme="light"] .wallet-pin-banner{border-color:#a8d3d1;background:#eef8f7}
+html[data-theme="light"] .wallet-locked-banner b{color:#7a5a13}
+html[data-theme="light"] .wallet-pin-banner b{color:#176b6e}
+html[data-theme="light"] .wallet-locked-banner p,
+html[data-theme="light"] .wallet-pin-banner p,
+html[data-theme="light"] .wallet-security-item p,
+html[data-theme="light"] .withdraw-destination small{color:#52666d}
+html[data-theme="light"] .wallet-lock-countdown{border-color:#e5b3ae;background:#fdeeed;color:#9a3b34}
+html[data-theme="light"] .wallet-lock-countdown strong{color:#5c1f1a}
+html[data-theme="light"] .wallet-security-item{background:#f6fafa;border-color:#d5dfe1}
+html[data-theme="light"] .wallet-security-item b{color:#16272c}
+html[data-theme="light"] .wallet-security-icon{background:#eef3f4;border-color:#d5dfe1;color:#52666d}
+html[data-theme="light"] .wallet-security-icon.is-ok{border-color:#8dc6a8;background:#eaf7ef;color:#176b45}
+html[data-theme="light"] .wallet-security-icon.is-locked{border-color:#dcc38a;background:#fdf6e7;color:#8a6412}
+html[data-theme="light"] .withdraw-destination{border-color:#a8d3d1;background:#eef8f7;color:#176b6e}
+html[data-theme="light"] .withdraw-destination b{color:#0f4d4f}
+
+@media(max-width:560px){
+  .wallet-locked-banner,.wallet-pin-banner{flex-direction:column;align-items:flex-start}
+  .wallet-locked-banner .button-primary,.wallet-pin-banner .button-primary{width:100%;justify-content:center}
+  .wallet-security-grid{grid-template-columns:1fr}
+}
