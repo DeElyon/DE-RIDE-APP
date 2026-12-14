@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/deride/ecosystem/backend/internal/push"
+	"github.com/EL-VERSE-ECOSYSTEM/DE-RIDE-APP/backend/internal/push"
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"os"

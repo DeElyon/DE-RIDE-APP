@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/deride/ecosystem/backend/internal/cache"
-	"github.com/deride/ecosystem/backend/internal/realtime"
+	"github.com/EL-VERSE-ECOSYSTEM/DE-RIDE-APP/backend/internal/cache"
+	"github.com/EL-VERSE-ECOSYSTEM/DE-RIDE-APP/backend/internal/realtime"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"

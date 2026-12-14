@@ -1,4 +1,4 @@
-module github.com/deride/ecosystem/backend
+module github.com/EL-VERSE-ECOSYSTEM/DE-RIDE-APP/backend
 
 go 1.23
 
