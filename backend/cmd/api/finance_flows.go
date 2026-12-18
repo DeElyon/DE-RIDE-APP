@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/deride/ecosystem/backend/internal/finance"
-	"github.com/deride/ecosystem/backend/internal/tickets"
+	"github.com/EL-VERSE-ECOSYSTEM/DE-RIDE-APP/backend/internal/finance"
+	"github.com/EL-VERSE-ECOSYSTEM/DE-RIDE-APP/backend/internal/tickets"
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"

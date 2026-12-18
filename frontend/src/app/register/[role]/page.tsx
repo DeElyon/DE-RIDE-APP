@@ -1,31 +1,26 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Bike, Building2, BusFront, Check, CheckCircle2, ClipboardList, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, MapPin, Package, Phone, ShieldCheck, TriangleAlert, UserRound } from 'lucide-react';
 import { AuthShell } from '@/components/auth-shell';
 import { useLanguage } from '@/components/language-provider';
-import { ApiError, apiPost, fetchProfile, saveSession } from '@/lib/api-client';
+import { ApiError, apiPost, fetchProfile, OTP_REQUEST_TIMEOUT_MS, retryAfterSeconds, saveSession } from '@/lib/api-client';
 import { languages, type Language } from '@/lib/translations';
 import { languageNames } from '@/components/language-controls';
 import { destinationForRole } from '@/lib/workspace-nav';
 
 type TokenResponse = { access_token: string; refresh_token: string; active_role: string };
 
-const ROLE_INFO: Record<string, { code: string; titleKey: string; introKey: string; icon: React.ReactNode }> = {
-  passenger: { code: 'PASSENGER', titleKey: 'Passenger', introKey: 'Passenger intro', icon: <UserRound size={22} /> },
-  driver: { code: 'DRIVER', titleKey: 'Bus driver', introKey: 'Bus driver intro', icon: <BusFront size={22} /> },
-  biker: { code: 'BIKER', titleKey: 'Biker', introKey: 'Biker intro', icon: <Bike size={22} /> },
-  'dispatch-rider': { code: 'DISPATCH_RIDER', titleKey: 'Dispatch rider', introKey: 'Dispatch rider intro', icon: <Package size={22} /> },
-  dispatcher: { code: 'DISPATCHER', titleKey: 'Dispatcher', introKey: 'Dispatcher intro', icon: <ClipboardList size={22} /> },
-  'park-operator': { code: 'PARK_OPERATOR', titleKey: 'Park operator', introKey: 'Park operator intro', icon: <Building2 size={22} /> },
+const ROLE_INFO: Record<string, { code: string; titleKey: string; introKey: string; icon: React.ReactNode; approvalRequired: boolean }> = {
+  passenger: { code: 'PASSENGER', titleKey: 'Passenger', introKey: 'Passenger intro', icon: <UserRound size={22} />, approvalRequired: false },
+  driver: { code: 'DRIVER', titleKey: 'Bus driver', introKey: 'Bus driver intro', icon: <BusFront size={22} />, approvalRequired: true },
+  biker: { code: 'BIKER', titleKey: 'Biker', introKey: 'Biker intro', icon: <Bike size={22} />, approvalRequired: true },
+  'dispatch-rider': { code: 'DISPATCH_RIDER', titleKey: 'Dispatch rider', introKey: 'Dispatch rider intro', icon: <Package size={22} />, approvalRequired: true },
+  dispatcher: { code: 'DISPATCHER', titleKey: 'Dispatcher', introKey: 'Dispatcher intro', icon: <ClipboardList size={22} />, approvalRequired: true },
+  'park-operator': { code: 'PARK_OPERATOR', titleKey: 'Park operator', introKey: 'Park operator intro', icon: <Building2 size={22} />, approvalRequired: true },
 };
-
-const roleLinks = [
-  ['passenger', 'Passenger'], ['driver', 'Driver'], ['biker', 'Biker'],
-  ['dispatch-rider', 'Dispatch rider'], ['dispatcher', 'Dispatcher'], ['park-operator', 'Park operator'],
-] as const;
 
 /** Accept the formats Nigerians actually type and store one canonical value. */
 function normalizePhone(value: string): string {
@@ -57,9 +52,23 @@ export default function RoleRegistrationPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [rateLimitSeconds, setRateLimitSeconds] = useState(0);
   const [notice, setNotice] = useState('');
+  const [showVerificationRecovery, setShowVerificationRecovery] = useState(false);
   const [verified, setVerified] = useState(false);
   const [grantedRole, setGrantedRole] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (rateLimitSeconds <= 0) return;
+    const timer = window.setInterval(() => setRateLimitSeconds((value) => Math.max(0, value - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [rateLimitSeconds]);
+
+  function formatWait(seconds: number): string {
+    const minutes = Math.floor(seconds / 60);
+    const remaining = seconds % 60;
+    return minutes ? `${minutes}m ${remaining}s` : `${remaining}s`;
+  }
 
   if (!info) {
     return (
@@ -68,7 +77,7 @@ export default function RoleRegistrationPage() {
           <div className="auth-shell__card">
             <h1>{t('Choose a registration')}</h1>
             <p>{t('This account type is unavailable. Select a role to continue.')}</p>
-            <Link className="auth-button auth-button--primary" href="/login">{t('Return to sign in')} <ArrowRight size={16} /></Link>
+            <Link className="auth-button auth-button--primary" href="/auth/register">{t('Choose a registration')} <ArrowRight size={16} /></Link>
           </div>
         </section>
       </main>
@@ -106,7 +115,7 @@ export default function RoleRegistrationPage() {
       if (step === 2) {
         setLanguage(language);
         sessionStorage.setItem('deride_pending_email', email.trim().toLowerCase());
-        const result = await apiPost<{ status: string; expires_in_seconds: number }>('/auth/register', {
+        const result = await apiPost<{ status: string; expires_in_seconds: number; existing_account?: boolean }>('/auth/register', {
           name: name.trim(),
           email: email.trim().toLowerCase(),
           phone_number: normalizePhone(phone),
@@ -116,8 +125,13 @@ export default function RoleRegistrationPage() {
           gps_opt_in: gpsOptIn,
           terms_accepted: terms,
           privacy_accepted: privacy,
-        });
-        setNotice(t('A six-digit code was sent to {email}. It expires in 10 minutes.', { email: email.trim().toLowerCase() }) || `Code sent (${result.expires_in_seconds}s).`);
+        }, {}, OTP_REQUEST_TIMEOUT_MS);
+        setNotice(result.existing_account
+          ? t('A verification code was sent for your unfinished account at {email}.', { email: email.trim().toLowerCase() })
+          : t('A six-digit code was sent to {email}. It expires in {minutes} minutes.', {
+            email: email.trim().toLowerCase(),
+            minutes: Math.ceil(result.expires_in_seconds / 60),
+          }));
         setStep(3);
         return;
       }
@@ -136,6 +150,11 @@ export default function RoleRegistrationPage() {
       setVerified(true);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : t('We could not finish registration. Try again.'));
+      setRateLimitSeconds(retryAfterSeconds(cause));
+      if (step === 2 && cause instanceof ApiError && cause.code === 'ERR_EMAIL_DELIVERY_FAILED') {
+        setStep(3);
+        setShowVerificationRecovery(true);
+      }
     } finally {
       setBusy(false);
     }
@@ -143,13 +162,14 @@ export default function RoleRegistrationPage() {
 
   const shell = (
     <AuthShell
+      role={info.code}
       eyebrow={t('Role registration')}
       title={<>Create your<br /><em>{t(info.titleKey)}</em> account.</>}
       description={t(info.introKey)}
       points={[
         { icon: <Mail size={17} />, label: t('Email verification required') },
         { icon: <LockKeyhole size={17} />, label: t('Password protected account') },
-        { icon: <MapPin size={17} />, label: t('Location sharing stays off until you opt in') },
+        { icon: <MapPin size={17} />, label: info.approvalRequired ? t('This role requires DE RIDE approval') : t('Location sharing stays off until you opt in') },
       ]}
       backLabel={t('Back to DE RIDE')}
       cardEyebrow={`${t(info.titleKey)} · ${t('Profile')}`}
@@ -166,11 +186,12 @@ export default function RoleRegistrationPage() {
           <span><CheckCircle2 size={30} /></span>
           <h3>{t('Email verified')}</h3>
           <p>
-            {t('Your account is ready.')}{' '}
-            {info.code === 'PASSENGER' ? t('Passenger ready') : t('Operational ready')}
+            {info.approvalRequired
+              ? t('Your email is verified. Your {role} request is pending review; you can use passenger features while we review it.', { role: t(info.titleKey) })
+              : t('Your account is ready. Passenger features are available now.')}
           </p>
           <Link className="auth-button auth-button--primary" href={destinationForRole(grantedRole ?? info.code)}>
-            {t('Continue to DE RIDE')} <ArrowRight size={16} />
+            {info.approvalRequired ? t('Continue as passenger') : t('Continue to DE RIDE')} <ArrowRight size={16} />
           </Link>
         </div>
       ) : (
@@ -258,23 +279,27 @@ export default function RoleRegistrationPage() {
 
             {notice && step === 3 && <div className="auth-feedback is-success" role="status"><Mail size={18} /><span><small>{notice}</small></span></div>}
             {error && <div className="auth-feedback is-error" role="alert" aria-live="polite"><TriangleAlert size={19} /><span><b>{t('We couldn’t continue')}</b><small>{error}</small></span></div>}
+            {showVerificationRecovery && <p className="auth-switch">{t('Try resending your verification code.')} <Link href={`/auth/verify-otp?email=${encodeURIComponent(email.trim().toLowerCase())}`}>{t('Open verification screen')}</Link></p>}
+            {rateLimitSeconds > 0 && <div className="auth-retry-hint" role="status">
+              <span>{t('You can request another code in')} <strong>{formatWait(rateLimitSeconds)}</strong>.</span>
+              <Link href={`/auth/verify-otp?email=${encodeURIComponent(email.trim().toLowerCase())}`}>{t('Already have a code? Verify email')}</Link>
+            </div>}
 
             <div className="auth-actions">
               {step > 1 && <button type="button" className="auth-button auth-button--ghost" onClick={() => { setError(''); setStep(step - 1); }}><ArrowLeft size={16} />{t('Back')}</button>}
-              <button className="auth-button auth-button--primary" disabled={busy} type="submit">
+              <button className="auth-button auth-button--primary" disabled={busy || (step === 2 && rateLimitSeconds > 0)} type="submit">
                 {busy ? <LoaderCircle size={16} className="auth-spin" /> : <ArrowRight size={16} />}
                 {busy
                   ? step === 3 ? t('Verifying…') : t('Creating account…')
-                  : step === 3 ? t('Verify email') : step === 2 ? t('Create account') : t('Continue')}
+                  : step === 3 ? t('Verify email') : step === 2 && rateLimitSeconds > 0
+                    ? t('Wait {time}', { time: formatWait(rateLimitSeconds) })
+                    : step === 2 ? t('Create account') : t('Continue')}
               </button>
             </div>
           </form>
         </>
       )}
 
-      <nav className="auth-role-nav" aria-label={t('Choose a registration')}>
-        {roleLinks.map(([path, label]) => <Link key={path} href={`/auth/register/${path}`} aria-current={path === role ? 'page' : undefined}>{t(label)}</Link>)}
-      </nav>
     </AuthShell>
   );
 

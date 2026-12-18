@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/deride/ecosystem/backend/internal/cache"
-	"github.com/deride/ecosystem/backend/internal/realtime"
+	"github.com/EL-VERSE-ECOSYSTEM/DE-RIDE-APP/backend/internal/cache"
+	"github.com/EL-VERSE-ECOSYSTEM/DE-RIDE-APP/backend/internal/realtime"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
@@ -66,7 +66,7 @@ func main() {
 		hub.Broadcast(envelope.Room, envelope.Payload)
 	})
 
-	app.Use(cors.New(cors.Config{AllowOrigins: originList, AllowMethods: "GET,POST,PATCH,PUT,DELETE,OPTIONS", AllowHeaders: "Origin,Content-Type,Accept,Authorization,Idempotency-Key,X-Idempotency-Key", MaxAge: 600}))
+	app.Use(cors.New(cors.Config{AllowOrigins: originList, AllowMethods: "GET,POST,PATCH,PUT,DELETE,OPTIONS", AllowHeaders: "Origin,Content-Type,Accept,Authorization,Idempotency-Key,X-Idempotency-Key,X-Client-Device,X-Client-Viewport,X-Client-Window", MaxAge: 600}))
 	app.Use(func(c *fiber.Ctx) error {
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("Referrer-Policy", "same-origin")
@@ -91,6 +91,11 @@ func main() {
 	}()
 	v1 := app.Group("/api/v1")
 	registerAuthRoutes(v1, db)
+	registerHardwareGPSWebhook(v1, db, func(tripID string, update fiber.Map) {
+		channel := realtimeNotifyChannel()
+		broadcastRealtime(db, channel, "trip:"+tripID, update)
+		broadcastRealtime(db, channel, "admin:live", update)
+	})
 	go processExpiredMedia(db)
 	go func() {
 		ticker := time.NewTicker(time.Hour)
